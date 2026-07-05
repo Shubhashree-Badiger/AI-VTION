@@ -1,0 +1,1 @@
+- [Virtual Try-On project setup](virtual-tryon-setup.md) — Python packages installed via installLanguagePackages; CLIP embeddings must be built separately before similarity search works.
