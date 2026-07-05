@@ -483,7 +483,8 @@ For OOTDiffusion quality:
 | Similarity search shows "no embeddings" | `catalog_embeddings.pkl` missing | Run `python scripts/build_catalog.py` |
 | Try-on fails with "HF Space error" | Space rate-limited or down | The engine auto-retries the second space, then falls back to local composite |
 | `libGL.so.1: cannot open shared object file` | Missing system lib | Run `installSystemDependencies({ packages: ["libGL"] })` in Replit |
-| Pose confidence low warning | Photo not frontal / full body not visible | Use a clear standing frontal photo |
+| `module 'mediapipe' has no attribute 'solutions'` | MediaPipe ≥ 0.10 removed `solutions`; only `tasks` API exists | Already fixed — `preprocessing.py` uses Tasks API. Models auto-download to `data/models/` on first run. |
+| Pose confidence low warning | Photo not frontal / full body not visible | App will warn and continue with standard placement — no longer blocks |
 | Catalog images show as gray placeholders | Unsplash URL 404 | URL expired; replace `image_url` in `catalog.csv` with a fresh URL |
 | Outfit Builder shows stale outfits | Anchor changed but cache not cleared | This is handled automatically — cache is keyed to `anchor_id` |
 | CORS warning in Streamlit logs | `enableCORS = false` + `enableXsrfProtection = true` conflict | Remove `enableCORS` from `.streamlit/config.toml` entirely |

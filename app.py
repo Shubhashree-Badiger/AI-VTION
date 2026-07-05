@@ -366,22 +366,24 @@ if page == "✨ Virtual Try-On":
                     from modules.preprocessing import detect_pose
                     pose = detect_pose(person_image)
                     if not pose.is_valid:
-                        status_box.empty()
-                        st.error(f"❌ {pose.validation_message}")
-                        st.stop()
-
-                    body_meta = pose.body_metadata or {}
-                    body_type = body_meta.get("body_type", "").replace("_", " ").title()
-                    sw_px     = body_meta.get("shoulder_width_px", "—")
-                    th_px     = body_meta.get("torso_height_px",   "—")
-
-                    status_box.success(
-                        f"✅ Pose detected — confidence **{pose.confidence:.0%}** | "
-                        f"Build: **{body_type or 'detected'}** | "
-                        f"Shoulder span: **{sw_px}px** | Torso: **{th_px}px**"
-                    )
+                        # Soft warn — don't block. Try-on continues with fixed-ratio composite.
+                        status_box.warning(
+                            f"⚠️ {pose.validation_message} "
+                            "Try-on will use standard placement."
+                        )
+                        pose = None
+                    else:
+                        body_meta = pose.body_metadata or {}
+                        body_type = body_meta.get("body_type", "").replace("_", " ").title()
+                        sw_px     = body_meta.get("shoulder_width_px", "—")
+                        th_px     = body_meta.get("torso_height_px",   "—")
+                        status_box.success(
+                            f"✅ Pose detected — confidence **{pose.confidence:.0%}** | "
+                            f"Build: **{body_type or 'detected'}** | "
+                            f"Shoulder span: **{sw_px}px** | Torso: **{th_px}px**"
+                        )
                 except Exception as e:
-                    status_box.warning(f"⚠️ Pose detection skipped ({e}) — proceeding without landmarks.")
+                    status_box.warning(f"⚠️ Pose detection skipped — proceeding without landmarks.")
                     pose = None
 
                 # ── Step 2: Garment analysis ──────────────────────────────

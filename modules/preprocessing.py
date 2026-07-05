@@ -1,22 +1,28 @@
 """
 Enhanced Preprocessor  (Phase 2 — Blueprint)
 =============================================
-Implements the EnhancedPreprocessor class with four methods as specified:
+Supports MediaPipe ≥ 0.10 (Tasks API only — mp.solutions was removed in 0.10.x).
 
-  1. detect_pose(image)        → (landmarks, confidence_score)
-  2. validate_input(...)       → (is_valid, message)   [threshold = 0.6]
-  3. extract_body_metadata(...)→ dict with shoulder_width, torso_length,
-                                  pixel-space anchor points, body_type
-  4. segment_person(image)     → binary mask (np.ndarray uint8 0/255)
+Model files are downloaded once on first use and cached to data/models/.
 
-The module also exposes a module-level detect_pose() function and PoseResult
-dataclass for backward compatibility with the rest of the codebase.
+Public interface (backward-compatible):
+  detect_pose(image)          → PoseResult
+  validate_garment_image(img) → (bool, str)
+
+EnhancedPreprocessor class (blueprint):
+  .detect_pose(image)             → (landmarks, confidence)
+  .validate_input(lm, conf, thr)  → (bool, str)
+  .extract_body_metadata(lm, sz)  → dict
+  .segment_person(image)          → np.ndarray uint8 mask
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional, Tuple
 
 import numpy as np
@@ -24,45 +30,107 @@ from PIL import Image, ImageFilter
 
 logger = logging.getLogger(__name__)
 
-# ── MediaPipe landmark indices ───────────────────────────────────────────────
-_NOSE          = 0
-_LEFT_EYE      = 2
-_RIGHT_EYE     = 5
+# ── Model URLs (Google CDN — downloaded once, cached locally) ────────────────
+_MODEL_DIR = Path(__file__).parent.parent / "data" / "models"
+
+_POSE_MODEL_URL  = (
+    "https://storage.googleapis.com/mediapipe-models/"
+    "pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+)
+_SEG_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/"
+    "image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
+)
+
+_POSE_MODEL_FILE = "pose_landmarker_lite.task"
+_SEG_MODEL_FILE  = "selfie_segmenter.tflite"
+
+# ── MediaPipe landmark indices (same as legacy solutions API) ────────────────
 _LEFT_SHOULDER  = 11
 _RIGHT_SHOULDER = 12
-_LEFT_ELBOW    = 13
-_RIGHT_ELBOW   = 14
-_LEFT_WRIST    = 15
-_RIGHT_WRIST   = 16
-_LEFT_HIP      = 23
-_RIGHT_HIP     = 24
-_LEFT_KNEE     = 25
-_RIGHT_KNEE    = 26
-_LEFT_ANKLE    = 27
-_RIGHT_ANKLE   = 28
+_LEFT_HIP       = 23
+_RIGHT_HIP      = 24
+_NOSE           = 0
 
-# Landmarks that MUST be visible for try-on to work
-_REQUIRED = [_NOSE, _LEFT_SHOULDER, _RIGHT_SHOULDER, _LEFT_HIP, _RIGHT_HIP]
+_REQUIRED_IDX = [_NOSE, _LEFT_SHOULDER, _RIGHT_SHOULDER, _LEFT_HIP, _RIGHT_HIP]
 
 
-# ── Data classes ─────────────────────────────────────────────────────────────
+# ── Model download / cache helpers ───────────────────────────────────────────
+
+def _ensure_model(url: str, filename: str) -> str:
+    """Download model file if not already cached. Returns local path."""
+    _MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    dest = _MODEL_DIR / filename
+    if not dest.exists():
+        logger.info("Downloading MediaPipe model: %s → %s", filename, dest)
+        try:
+            urllib.request.urlretrieve(url, str(dest))
+            logger.info("Model downloaded (%d KB)", dest.stat().st_size // 1024)
+        except Exception as exc:
+            logger.error("Model download failed: %s", exc)
+            if dest.exists():
+                dest.unlink()   # remove partial file
+            raise
+    return str(dest)
+
+
+# ── Lazy landmarker / segmenter singletons ───────────────────────────────────
+# Created once per process, reused across calls.
+
+_pose_landmarker  = None
+_image_segmenter  = None
+
+
+def _get_pose_landmarker():
+    global _pose_landmarker
+    if _pose_landmarker is not None:
+        return _pose_landmarker
+
+    from mediapipe.tasks.python import vision as mp_vision
+    from mediapipe.tasks.python.core import base_options as mp_base
+
+    model_path = _ensure_model(_POSE_MODEL_URL, _POSE_MODEL_FILE)
+    options = mp_vision.PoseLandmarkerOptions(
+        base_options=mp_base.BaseOptions(model_asset_path=model_path),
+        running_mode=mp_vision.RunningMode.IMAGE,
+        num_poses=1,
+        min_pose_detection_confidence=0.4,
+        min_pose_presence_confidence=0.4,
+        min_tracking_confidence=0.4,
+    )
+    _pose_landmarker = mp_vision.PoseLandmarker.create_from_options(options)
+    return _pose_landmarker
+
+
+def _get_image_segmenter():
+    global _image_segmenter
+    if _image_segmenter is not None:
+        return _image_segmenter
+
+    from mediapipe.tasks.python import vision as mp_vision
+    from mediapipe.tasks.python.core import base_options as mp_base
+
+    model_path = _ensure_model(_SEG_MODEL_URL, _SEG_MODEL_FILE)
+    options = mp_vision.ImageSegmenterOptions(
+        base_options=mp_base.BaseOptions(model_asset_path=model_path),
+        running_mode=mp_vision.RunningMode.IMAGE,
+        output_confidence_masks=True,
+        output_category_mask=False,
+    )
+    _image_segmenter = mp_vision.ImageSegmenter.create_from_options(options)
+    return _image_segmenter
+
+
+# ── Data class ───────────────────────────────────────────────────────────────
 
 @dataclass
 class PoseResult:
-    """Structured result returned by detect_pose()."""
     is_valid: bool
-    confidence: float                        # 0–1 overall visibility
-    landmarks: Optional[object] = None       # raw MediaPipe NormalizedLandmarkList
+    confidence: float
+    landmarks: Optional[list] = None          # list of NormalizedLandmark (Tasks API)
     body_proportions: dict = field(default_factory=dict)
-    body_metadata: dict    = field(default_factory=dict)   # pixel-space data
+    body_metadata: dict    = field(default_factory=dict)
     validation_message: str = ""
-
-
-# ── Lazy MediaPipe loader ────────────────────────────────────────────────────
-
-def _load_mp():
-    import mediapipe as mp  # noqa: WPS433
-    return mp
 
 
 # ============================================================================
@@ -70,55 +138,35 @@ def _load_mp():
 # ============================================================================
 
 class EnhancedPreprocessor:
-    """
-    Wraps all preprocessing steps behind a clean interface.
-    Instantiate once and call each method as needed.
-    """
 
-    # ── 1. Pose detection ────────────────────────────────────────────────────
+    # ── 1. Pose detection (Tasks API) ────────────────────────────────────────
 
     def detect_pose(
         self,
         image: Image.Image,
-        model_complexity: int = 1,
-    ) -> Tuple[Optional[object], float]:
+    ) -> Tuple[Optional[list], float]:
         """
-        Detect body pose using MediaPipe.
+        Run pose landmarker on a PIL image.
 
-        Parameters
-        ----------
-        image           : PIL RGB image of the person.
-        model_complexity: 0 = fast/lite, 1 = balanced, 2 = full accuracy.
-
-        Returns
-        -------
-        (landmarks, confidence_score)
-            landmarks        : MediaPipe NormalizedLandmarkList or None.
-            confidence_score : Mean visibility of required landmarks (0–1).
+        Returns (landmark_list, confidence)
+            landmark_list : list of NormalizedLandmark (Tasks API) or None.
+            confidence    : mean visibility of required landmarks (0–1).
         """
-        try:
-            mp = _load_mp()
-            img_rgb = np.array(image.convert("RGB"))
+        import mediapipe as mp
 
-            with mp.solutions.pose.Pose(
-                static_image_mode=True,
-                model_complexity=model_complexity,
-                enable_segmentation=False,
-                min_detection_confidence=0.4,
-            ) as pose_model:
-                results = pose_model.process(img_rgb)
+        img_rgb = np.array(image.convert("RGB"))
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=img_rgb)
 
-            if not results.pose_landmarks:
-                return None, 0.0
+        landmarker = _get_pose_landmarker()
+        result = landmarker.detect(mp_image)
 
-            lm = results.pose_landmarks.landmark
-            vis_scores = [lm[i].visibility for i in _REQUIRED]
-            confidence = float(np.mean(vis_scores))
-            return lm, confidence
-
-        except Exception as exc:
-            logger.warning("detect_pose failed: %s", exc)
+        if not result.pose_landmarks:
             return None, 0.0
+
+        lm = result.pose_landmarks[0]   # list of NormalizedLandmark for first pose
+        vis_scores = [lm[i].visibility for i in _REQUIRED_IDX]
+        confidence = float(np.mean(vis_scores))
+        return lm, confidence
 
     # ── 2. Input validation ──────────────────────────────────────────────────
 
@@ -128,32 +176,21 @@ class EnhancedPreprocessor:
         confidence: float,
         threshold: float = 0.6,
     ) -> Tuple[bool, str]:
-        """
-        Validate that the pose is suitable for try-on.
-
-        Rejects images where:
-        - No person was detected (landmarks is None)
-        - Confidence < threshold
-        - Key landmarks (shoulders, hips) are not sufficiently visible
-
-        Returns (is_valid, message).
-        """
         if landmarks is None:
-            return False, "No person detected. Please upload a clear, frontal photo."
+            return False, "No person detected — use a clear, frontal, full-body photo."
 
         if confidence < threshold:
             return False, (
-                f"Pose confidence is too low ({confidence:.0%}). "
-                f"Please use a well-lit, unobstructed frontal photo."
+                f"Pose confidence is low ({confidence:.0%}). "
+                "Use a well-lit, unobstructed frontal photo."
             )
 
-        # Check individual required landmark visibility
         low_vis = []
         lm_names = {
-            _LEFT_SHOULDER: "left shoulder",
+            _LEFT_SHOULDER:  "left shoulder",
             _RIGHT_SHOULDER: "right shoulder",
-            _LEFT_HIP: "left hip",
-            _RIGHT_HIP: "right hip",
+            _LEFT_HIP:       "left hip",
+            _RIGHT_HIP:      "right hip",
         }
         for idx, name in lm_names.items():
             if landmarks[idx].visibility < 0.4:
@@ -161,45 +198,29 @@ class EnhancedPreprocessor:
 
         if low_vis:
             return False, (
-                f"Key body points not visible: {', '.join(low_vis)}. "
+                f"Key points not visible: {', '.join(low_vis)}. "
                 "Ensure your full torso is in frame."
             )
 
-        return True, "Pose validated successfully."
+        return True, "Pose validated."
 
-    # ── 3. Body metadata extraction ──────────────────────────────────────────
+    # ── 3. Body metadata (pixel-space) ───────────────────────────────────────
 
     def extract_body_metadata(
         self,
         landmarks,
-        image_size: Tuple[int, int],   # (width, height)
+        image_size: Tuple[int, int],
     ) -> dict:
-        """
-        Convert normalised landmark coordinates to pixel space and compute
-        body measurements used for accurate garment placement.
-
-        Returns dict with:
-            shoulder_width_px   : shoulder span in pixels
-            torso_height_px     : shoulder-to-hip vertical span
-            shoulder_center     : (x, y) pixel midpoint of shoulders
-            hip_center          : (x, y) pixel midpoint of hips
-            left_shoulder_px    : (x, y) left shoulder pixel
-            right_shoulder_px   : (x, y) right shoulder pixel
-            left_hip_px         : (x, y) left hip pixel
-            right_hip_px        : (x, y) right hip pixel
-            body_type           : "inverted_triangle" | "pear" | "rectangle"
-            shoulder_to_hip_ratio
-        """
         w, h = image_size
-        lm = landmarks
+        lm   = landmarks
 
-        def px(norm_x, norm_y):
-            return int(norm_x * w), int(norm_y * h)
+        def px(nx, ny):
+            return int(nx * w), int(ny * h)
 
-        ls  = px(lm[_LEFT_SHOULDER].x,  lm[_LEFT_SHOULDER].y)
-        rs  = px(lm[_RIGHT_SHOULDER].x, lm[_RIGHT_SHOULDER].y)
-        lhip = px(lm[_LEFT_HIP].x,  lm[_LEFT_HIP].y)
-        rhip = px(lm[_RIGHT_HIP].x, lm[_RIGHT_HIP].y)
+        ls   = px(lm[_LEFT_SHOULDER].x,  lm[_LEFT_SHOULDER].y)
+        rs   = px(lm[_RIGHT_SHOULDER].x, lm[_RIGHT_SHOULDER].y)
+        lhip = px(lm[_LEFT_HIP].x,       lm[_LEFT_HIP].y)
+        rhip = px(lm[_RIGHT_HIP].x,      lm[_RIGHT_HIP].y)
 
         sc_x = (ls[0] + rs[0]) // 2
         sc_y = (ls[1] + rs[1]) // 2
@@ -219,21 +240,21 @@ class EnhancedPreprocessor:
             body_type = "rectangle"
 
         return {
-            "shoulder_width_px":   shoulder_w,
-            "torso_height_px":     torso_h,
-            "shoulder_center":     (sc_x, sc_y),
-            "hip_center":          (hc_x, hc_y),
-            "left_shoulder_px":    ls,
-            "right_shoulder_px":   rs,
-            "left_hip_px":         lhip,
-            "right_hip_px":        rhip,
-            "body_type":           body_type,
+            "shoulder_width_px":    shoulder_w,
+            "torso_height_px":      torso_h,
+            "shoulder_center":      (sc_x, sc_y),
+            "hip_center":           (hc_x, hc_y),
+            "left_shoulder_px":     ls,
+            "right_shoulder_px":    rs,
+            "left_hip_px":          lhip,
+            "right_hip_px":         rhip,
+            "body_type":            body_type,
             "shoulder_to_hip_ratio": round(ratio, 3),
-            "image_width":         w,
-            "image_height":        h,
+            "image_width":          w,
+            "image_height":         h,
         }
 
-    # ── 4. Person segmentation ───────────────────────────────────────────────
+    # ── 4. Person segmentation (Tasks API) ───────────────────────────────────
 
     def segment_person(
         self,
@@ -242,48 +263,45 @@ class EnhancedPreprocessor:
         feather_radius: int = 5,
     ) -> np.ndarray:
         """
-        Isolate the person from the background using MediaPipe SelfieSegmentation.
-
-        Parameters
-        ----------
-        image         : PIL RGB image of the person.
-        threshold     : Confidence threshold for foreground (default 0.5).
-        feather_radius: Gaussian blur radius to soften mask edges.
-
-        Returns
-        -------
-        np.ndarray of shape (H, W) dtype uint8, values 0 or 255.
-        0 = background, 255 = person.
+        Returns uint8 mask (H, W): 0 = background, 255 = person.
+        Falls back to all-255 (no segmentation) if model is unavailable.
         """
+        import mediapipe as mp
+
         try:
-            mp = _load_mp()
             img_rgb = np.array(image.convert("RGB"))
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=img_rgb)
 
-            with mp.solutions.selfie_segmentation.SelfieSegmentation(
-                model_selection=1   # 1 = landscape model, more accurate
-            ) as seg_model:
-                results = seg_model.process(img_rgb)
+            segmenter = _get_image_segmenter()
+            result    = segmenter.segment(mp_image)
 
-            # segmentation_mask is float32 in [0, 1]
-            raw_mask = results.segmentation_mask  # shape (H, W)
-            binary   = (raw_mask > threshold).astype(np.uint8) * 255
+            # confidence_masks[0] = background confidence, [1] = person confidence
+            # Use person confidence mask directly
+            if result.confidence_masks and len(result.confidence_masks) > 1:
+                person_conf = np.array(result.confidence_masks[1].numpy_view())
+            elif result.confidence_masks:
+                # Single-channel model — treat as person confidence directly
+                person_conf = np.array(result.confidence_masks[0].numpy_view())
+            else:
+                raise ValueError("Segmenter returned no masks")
+
+            binary = (person_conf > threshold).astype(np.uint8) * 255
 
             if feather_radius > 0:
-                mask_pil = Image.fromarray(binary)
-                mask_pil = mask_pil.filter(ImageFilter.GaussianBlur(radius=feather_radius))
-                binary   = np.array(mask_pil)
+                pil_mask = Image.fromarray(binary)
+                pil_mask = pil_mask.filter(ImageFilter.GaussianBlur(radius=feather_radius))
+                binary   = np.array(pil_mask)
 
             return binary
 
         except Exception as exc:
-            logger.warning("segment_person failed: %s", exc)
-            # Return all-ones mask (no segmentation available)
+            logger.warning("segment_person failed: %s — using full mask", exc)
             w, h = image.size
             return np.ones((h, w), dtype=np.uint8) * 255
 
 
 # ============================================================================
-# Module-level convenience functions  (backward-compatible API)
+# Module-level singleton + convenience API (backward-compatible)
 # ============================================================================
 
 _preprocessor = EnhancedPreprocessor()
@@ -292,18 +310,29 @@ _preprocessor = EnhancedPreprocessor()
 def detect_pose(image: Image.Image) -> PoseResult:
     """
     Module-level wrapper — maintains backward compatibility.
-    Runs full pose detection + validation + metadata extraction.
+    Errors from model download / inference are caught; returns PoseResult
+    with is_valid=False and a specific error_source so callers can decide
+    whether to hard-block or soft-warn.
     """
-    lm, confidence = _preprocessor.detect_pose(image)
+    try:
+        lm, confidence = _preprocessor.detect_pose(image)
+    except Exception as exc:
+        logger.warning("detect_pose failed: %s", exc)
+        return PoseResult(
+            is_valid=False,
+            confidence=0.0,
+            validation_message=f"Pose detection unavailable ({exc}).",
+        )
 
     if lm is None:
         return PoseResult(
             is_valid=False,
             confidence=0.0,
-            validation_message="No person detected. Upload a clear, frontal photo.",
+            validation_message="No person detected — use a clear, frontal, full-body photo.",
         )
 
-    is_valid, msg = _preprocessor.validate_input(lm, confidence, threshold=0.5)
+    # Use a lower threshold here (0.45) so borderline photos still proceed
+    is_valid, msg = _preprocessor.validate_input(lm, confidence, threshold=0.45)
 
     if not is_valid:
         return PoseResult(
@@ -313,23 +342,17 @@ def detect_pose(image: Image.Image) -> PoseResult:
             validation_message=msg,
         )
 
-    w, h = image.size
+    w, h     = image.size
     metadata = _preprocessor.extract_body_metadata(lm, (w, h))
 
-    # Legacy proportions dict for backward compat
     proportions = {
-        "shoulder_width_ratio": round(
-            abs(lm[_RIGHT_SHOULDER].x - lm[_LEFT_SHOULDER].x), 3
-        ),
-        "hip_width_ratio": round(
-            abs(lm[_RIGHT_HIP].x - lm[_LEFT_HIP].x), 3
-        ),
-        "torso_height_ratio": round(
+        "shoulder_width_ratio": round(abs(lm[_RIGHT_SHOULDER].x - lm[_LEFT_SHOULDER].x), 3),
+        "hip_width_ratio":      round(abs(lm[_RIGHT_HIP].x - lm[_LEFT_HIP].x), 3),
+        "torso_height_ratio":   round(
             abs(
-                ((lm[_LEFT_SHOULDER].y + lm[_RIGHT_SHOULDER].y) / 2)
-                - ((lm[_LEFT_HIP].y + lm[_RIGHT_HIP].y) / 2)
-            ),
-            3,
+                (lm[_LEFT_SHOULDER].y + lm[_RIGHT_SHOULDER].y) / 2
+                - (lm[_LEFT_HIP].y + lm[_RIGHT_HIP].y) / 2
+            ), 3
         ),
         "shoulder_to_hip": metadata["shoulder_to_hip_ratio"],
     }
@@ -340,15 +363,14 @@ def detect_pose(image: Image.Image) -> PoseResult:
         landmarks=lm,
         body_proportions=proportions,
         body_metadata=metadata,
-        validation_message=f"Pose detected — {metadata['body_type'].replace('_', ' ')} build.",
+        validation_message=(
+            f"Pose detected — {metadata['body_type'].replace('_', ' ')} build."
+        ),
     )
 
 
-def validate_garment_image(image: Image.Image) -> tuple[bool, str]:
-    """Basic quality checks on a garment image."""
+def validate_garment_image(image: Image.Image) -> Tuple[bool, str]:
     w, h = image.size
     if w < 100 or h < 100:
-        return False, "Garment image is too small (minimum 100×100 px)."
-    if w > 4096 or h > 4096:
-        return True, "Image is very large; it will be downscaled automatically."
-    return True, "Garment image OK."
+        return False, "Garment image too small (min 100×100 px)."
+    return True, "OK"
