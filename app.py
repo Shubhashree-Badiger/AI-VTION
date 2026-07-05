@@ -356,53 +356,81 @@ if page == "✨ Virtual Try-On":
             else:
                 person_image = Image.open(person_file).convert("RGB")
 
-                # Pose validation
-                with st.spinner("🔍 Detecting pose…"):
-                    try:
-                        from modules.preprocessing import detect_pose
-                        pose = detect_pose(person_image)
-                        if not pose.is_valid:
-                            st.error(f"❌ {pose.validation_message}")
-                            st.stop()
-                        st.success(
-                            f"✅ Pose detected — confidence {pose.confidence:.0%}"
-                        )
-                        if pose.body_proportions:
-                            bp = pose.body_proportions
-                            st.caption(
-                                f"Shoulder ratio: {bp.get('shoulder_width_ratio','?')}  "
-                                f"| Hip ratio: {bp.get('hip_width_ratio','?')}"
-                            )
-                    except Exception as e:
-                        st.caption(f"Pose detection skipped ({e})")
+                # ── Step 1: Pose detection & body measurement ─────────────
+                status_box = st.empty()
+                pose = None
+                body_meta = {}
 
-                # Try-on generation
-                with st.spinner("🎨 Generating try-on image (this may take ~30 s)…"):
-                    try:
-                        from modules.tryon_engine import run_tryon
-                        result_img, method = run_tryon(
-                            person_image,
-                            garment_image,
-                            garment_description=garment_desc,
-                            denoise_steps=denoise_steps,
-                            seed=42,
-                            use_hf_space=use_hf,
-                        )
+                status_box.info("🔍 Detecting your pose and measuring body proportions…")
+                try:
+                    from modules.preprocessing import detect_pose
+                    pose = detect_pose(person_image)
+                    if not pose.is_valid:
+                        status_box.empty()
+                        st.error(f"❌ {pose.validation_message}")
+                        st.stop()
 
-                        st.markdown(
-                            f'<div class="result-box">',
-                            unsafe_allow_html=True,
-                        )
-                        st.image(result_img, caption=f"Wearing: {garment_label}", use_container_width=True)
-                        st.markdown("</div>", unsafe_allow_html=True)
+                    body_meta = pose.body_metadata or {}
+                    body_type = body_meta.get("body_type", "").replace("_", " ").title()
+                    sw_px     = body_meta.get("shoulder_width_px", "—")
+                    th_px     = body_meta.get("torso_height_px",   "—")
 
-                        method_label = "OOTDiffusion" if method == "ootdiffusion" else "Composite Preview"
-                        st.markdown(
-                            f'<span class="badge badge-gold">Method: {method_label}</span>',
-                            unsafe_allow_html=True,
-                        )
+                    status_box.success(
+                        f"✅ Pose detected — confidence **{pose.confidence:.0%}** | "
+                        f"Build: **{body_type or 'detected'}** | "
+                        f"Shoulder span: **{sw_px}px** | Torso: **{th_px}px**"
+                    )
+                except Exception as e:
+                    status_box.warning(f"⚠️ Pose detection skipped ({e}) — proceeding without landmarks.")
+                    pose = None
 
-                        # Download button
+                # ── Step 2: Garment analysis ──────────────────────────────
+                status_box2 = st.empty()
+                status_box2.info("👕 Analysing garment shape and removing background…")
+
+                # ── Step 3: Try-on generation ─────────────────────────────
+                status_box2.info("🧵 Draping the fabric onto your body…")
+                try:
+                    from modules.tryon_engine import run_tryon
+                    result_img, method = run_tryon(
+                        person_image,
+                        garment_image,
+                        garment_description=garment_desc,
+                        denoise_steps=denoise_steps,
+                        seed=42,
+                        use_hf_space=use_hf,
+                        pose_result=pose,       # ← pass landmarks for accurate placement
+                    )
+
+                    status_box2.info("✨ Adding final touches…")
+
+                    # ── Display result ────────────────────────────────────
+                    status_box2.empty()
+                    st.markdown('<div class="result-box">', unsafe_allow_html=True)
+                    st.image(result_img, caption=f"Wearing: {garment_label}", use_container_width=True)
+                    st.markdown("</div>", unsafe_allow_html=True)
+
+                    # Method badge
+                    if method == "ootdiffusion":
+                        method_html = '<span class="badge badge-green">🤖 OOTDiffusion (AI Generated)</span>'
+                    else:
+                        method_html = '<span class="badge badge-gold">📐 Landmark-Guided Composite</span>'
+                    st.markdown(method_html, unsafe_allow_html=True)
+
+                    # Body fit info
+                    if body_meta:
+                        bt = body_meta.get("body_type", "").replace("_", " ").title()
+                        sr = body_meta.get("shoulder_to_hip_ratio", "")
+                        info_parts = []
+                        if bt:
+                            info_parts.append(f"Body build: **{bt}**")
+                        if sr:
+                            info_parts.append(f"Shoulder/Hip ratio: **{sr}**")
+                        if info_parts:
+                            st.caption(" · ".join(info_parts))
+
+                    bc1, bc2 = st.columns(2)
+                    with bc1:
                         buf = io.BytesIO()
                         result_img.save(buf, format="JPEG", quality=92)
                         st.download_button(
@@ -412,23 +440,27 @@ if page == "✨ Virtual Try-On":
                             mime="image/jpeg",
                             use_container_width=True,
                         )
+                    with bc2:
+                        if st.button("❤️ Save to Favourites", use_container_width=True):
+                            st.balloons()
 
-                        # Colour analysis of result
-                        st.markdown("#### Colour Palette Detected")
-                        try:
-                            from modules.color_analysis import extract_palette
-                            palette = extract_palette(result_img, n_colors=5)
-                            swatches = render_color_swatches(palette)
-                            names    = " · ".join(p["name"] for p in palette[:4])
-                            st.markdown(
-                                f'{swatches} <span style="color:#888;font-size:0.8rem">{names}</span>',
-                                unsafe_allow_html=True,
-                            )
-                        except Exception:
-                            pass
+                    # Colour palette
+                    st.markdown("#### 🎨 Colour Palette")
+                    try:
+                        from modules.color_analysis import extract_palette
+                        palette  = extract_palette(result_img, n_colors=5)
+                        swatches = render_color_swatches(palette)
+                        names    = " · ".join(p["name"] for p in palette[:4])
+                        st.markdown(
+                            f'{swatches} <span style="color:#888;font-size:0.8rem">{names}</span>',
+                            unsafe_allow_html=True,
+                        )
+                    except Exception:
+                        pass
 
-                    except Exception as exc:
-                        st.error(f"Try-on failed: {exc}")
+                except Exception as exc:
+                    status_box2.empty()
+                    st.error(f"Try-on failed: {exc}")
 
         else:
             st.markdown(

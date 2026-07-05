@@ -18,6 +18,22 @@ description: Key decisions and gotchas for the AI Virtual Try-On System on Repli
 
 **How to apply:** If a future task touches recommendations, check whether the .pkl exists first.
 
+## Try-on composite coordinate rule (critical)
+Body metadata pixel coords MUST be derived from the already-resized image, not the original upload.
+`run_tryon()` calls `_prepare_image()` first (max_dim=768), then re-projects normalised landmarks onto the resized dimensions inside the fallback path. Never pass `pose_result.body_metadata` (computed pre-resize in app.py) directly into `_landmark_guided_composite`.
+
+**Why:** Landmarks are normalised [0,1]; the pixel projection depends on image size. A 2000px upload resizes to 768px — body_metadata from the original would place garments at 2.6x the correct position.
+
+## Phase 2 (blueprint) — EnhancedPreprocessor
+Full EnhancedPreprocessor class in modules/preprocessing.py with 4 methods:
+- `detect_pose(image)` → (landmarks, confidence)
+- `validate_input(landmarks, confidence, threshold=0.6)` → (bool, message)
+- `extract_body_metadata(landmarks, image_size)` → pixel-space anchor dict (shoulder_center, hip_center, body_type)
+- `segment_person(image)` → uint8 mask 0/255 via MediaPipe SelfieSegmentation
+
+## libGL system dependency
+`libGL` must be installed as a system dep (via installSystemDependencies) for mediapipe/opencv to work on Replit NixOS.
+
 ## Embedding fallback rules
 - Missing embeddings are SKIPPED (not zero/random) — `batch_embed_catalog` now omits failures
 - Like/dislike buttons in Streamlit and FastAPI API both guard `emb is not None` before calling `record_like/dislike`
