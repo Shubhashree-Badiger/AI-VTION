@@ -1,1 +1,2 @@
 - [Virtual Try-On project setup](virtual-tryon-setup.md) — Python packages installed via installLanguagePackages; CLIP embeddings must be built separately before similarity search works.
+- [CLIP embedding build quirks](clip-embedding-quirks.md) — use vision_model+visual_projection, not get_image_features; 11 Unsplash URLs were 404 and needed replacement.

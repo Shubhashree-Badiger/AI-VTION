@@ -145,9 +145,12 @@ st.markdown(
 )
 
 # ─── Constants & paths ───────────────────────────────────────────────────────
-CATALOG_PATH   = Path("data/catalog.csv")
-EMBEDDING_PATH = Path("data/embeddings/catalog_embeddings.pkl")
-PROFILES_DIR   = Path("data/user_profiles")
+CATALOG_PATH    = Path("data/catalog.csv")
+ENRICHED_PATH   = Path("data/catalog_enriched.csv")
+EMBEDDING_PATH  = Path("data/embeddings/catalog_embeddings.pkl")
+EMB_NPY_PATH    = Path("data/embeddings/embeddings.npy")
+IDS_NPY_PATH    = Path("data/embeddings/item_ids.npy")
+PROFILES_DIR    = Path("data/user_profiles")
 PROFILES_DIR.mkdir(parents=True, exist_ok=True)
 
 CATEGORIES = ["All", "Tops", "Bottoms", "Dresses", "Outerwear", "Footwear", "Accessories"]
@@ -168,6 +171,19 @@ def load_catalog() -> pd.DataFrame:
 
 
 @st.cache_resource(show_spinner=False)
+def load_new_engine():
+    """Load the new vectorised SimilarityEngine (embeddings.npy). Returns None if not built yet."""
+    if EMB_NPY_PATH.exists() and IDS_NPY_PATH.exists():
+        try:
+            from backend.app.services.similarity import SimilarityEngine
+            cat_path = ENRICHED_PATH if ENRICHED_PATH.exists() else CATALOG_PATH
+            return SimilarityEngine(EMB_NPY_PATH, cat_path, IDS_NPY_PATH)
+        except Exception as _exc:
+            logger.warning("Could not load SimilarityEngine: %s", _exc)
+    return None
+
+
+@st.cache_resource(show_spinner=False)
 def load_embeddings() -> dict:
     if EMBEDDING_PATH.exists():
         with open(EMBEDDING_PATH, "rb") as fh:
@@ -184,11 +200,12 @@ def get_similarity_engine(catalog, embeddings_dict):
 
 
 @st.cache_resource(show_spinner=False)
-def get_outfit_engine(catalog, embeddings_dict):
+def get_outfit_engine(catalog):
+    """New OutfitGenerator — works without embeddings."""
     if catalog.empty:
         return None
-    from modules.recommendation import OutfitGenerator
-    return OutfitGenerator(catalog, embeddings_dict)
+    from backend.app.services.outfit_generator import OutfitGenerator
+    return OutfitGenerator()
 
 
 def load_image_from_url(url: str, size=(280, 360)) -> Image.Image:
@@ -213,6 +230,12 @@ def get_user_id() -> str:
 def get_personalization_engine(user_id: str):
     from modules.recommendation import PersonalizationEngine
     return PersonalizationEngine(user_id)
+
+
+def get_user_profile():
+    """Return the new in-memory UserProfile class (class-level state)."""
+    from backend.app.services.user_profile import UserProfile
+    return UserProfile
 
 
 def render_color_swatches(palette: list[dict]) -> str:
@@ -270,9 +293,11 @@ with st.sidebar:
 
 # ─── Load data ───────────────────────────────────────────────────────────────
 catalog    = load_catalog()
-embeddings = load_embeddings()
-sim_engine = get_similarity_engine(catalog, embeddings) if not catalog.empty else None
-out_engine = get_outfit_engine(catalog, embeddings) if not catalog.empty else None
+new_engine = load_new_engine()          # vectorised SimilarityEngine (embeddings.npy)
+embeddings = load_embeddings()          # legacy pickle fallback
+sim_engine = new_engine or (get_similarity_engine(catalog, embeddings) if not catalog.empty else None)
+out_engine = get_outfit_engine(catalog)
+UserProfile = get_user_profile()
 
 
 # ============================================================================
@@ -578,9 +603,16 @@ elif page == "👔 Browse Catalog":
                 with bc1:
                     heart = "❤️" if iid in liked_ids else "🤍"
                     if st.button(heart, key=f"like_{iid}", help="Like this item"):
+                        # Update old engine (for profile display / persistence)
                         emb = embeddings.get(iid)
                         if emb is not None:
                             p_eng.record_like(iid, emb, item.to_dict())
+                        # Update new engine (for vectorised recommendations)
+                        if new_engine is not None:
+                            new_emb = new_engine.embedding_for_id(iid)
+                            idx = new_engine.index_for_id(iid)
+                            if new_emb is not None and idx is not None:
+                                UserProfile.record_interaction(uid, idx, new_emb, liked=True)
                         st.rerun()
                 with bc2:
                     x_icon = "✖️" if iid in disliked_ids else "👎"
@@ -588,6 +620,11 @@ elif page == "👔 Browse Catalog":
                         emb = embeddings.get(iid)
                         if emb is not None:
                             p_eng.record_dislike(iid, emb, item.to_dict())
+                        if new_engine is not None:
+                            new_emb = new_engine.embedding_for_id(iid)
+                            idx = new_engine.index_for_id(iid)
+                            if new_emb is not None and idx is not None:
+                                UserProfile.record_interaction(uid, idx, new_emb, liked=False)
                         st.rerun()
                 with bc3:
                     if st.button("≈", key=f"sim_{iid}", help="Find similar"):
@@ -603,7 +640,29 @@ elif page == "👔 Browse Catalog":
             st.markdown('<div class="section-divider"></div>', unsafe_allow_html=True)
             st.markdown(f"### 🔍 Similar to: {anchor['name']}")
 
-            if embeddings:
+            if new_engine is not None:
+                emb_q = new_engine.embedding_for_id(anchor_id)
+                similar_list = new_engine.find_similar(emb_q, top_k=9) if emb_q is not None else []
+                similar_list = [r for r in similar_list if r["id"] != anchor_id][:8]
+                if similar_list:
+                    scols = st.columns(min(4, len(similar_list)))
+                    for col, row in zip(scols, similar_list):
+                        with col:
+                            simg = load_image_from_url(row["image_url"], size=(200, 260))
+                            st.image(simg, use_container_width=True)
+                            score = row.get("similarity_score", 0)
+                            st.markdown(
+                                f'<b style="font-size:0.85rem;color:#E8E8E8">{row["name"]}</b><br>'
+                                f'<span style="color:#C9A96E">£{row["price"]:.2f}</span><br>',
+                                unsafe_allow_html=True,
+                            )
+                            st.markdown(
+                                score_bar_html(score, f"Match: {score:.0%}"),
+                                unsafe_allow_html=True,
+                            )
+                else:
+                    st.info("No similar items found. The embedding may not exist for this item.")
+            elif embeddings:
                 similar = sim_engine.find_similar_by_id(anchor_id, top_k=8)
                 if not similar.empty:
                     scols = st.columns(min(4, len(similar)))
@@ -621,10 +680,8 @@ elif page == "👔 Browse Catalog":
                                 score_bar_html(score, f"Match: {score:.0%}"),
                                 unsafe_allow_html=True,
                             )
-                else:
-                    st.info("Embeddings not computed yet. Run `python scripts/build_catalog.py`.")
             else:
-                st.info("No embeddings loaded. Run `python scripts/build_catalog.py` to enable similarity search.")
+                st.info("Run `python scripts/build_embeddings.py` to enable similarity search.")
 
             if st.button("✖ Close similar panel"):
                 del st.session_state["similar_to"]
@@ -686,8 +743,8 @@ elif page == "💫 My Style Profile":
     st.markdown('<div class="section-divider"></div>', unsafe_allow_html=True)
     st.markdown("### ✨ Recommended For You")
 
-    if sim_engine is None or not embeddings:
-        st.info("Recommendations require CLIP embeddings. Run `python scripts/build_catalog.py`.")
+    if new_engine is None and (sim_engine is None or not embeddings):
+        st.info("Recommendations require CLIP embeddings. Run `python scripts/build_embeddings.py`.")
     elif prof["interactions"] == 0:
         st.info("Like a few garments in the Catalog to get personalised recommendations.")
 
@@ -700,15 +757,20 @@ elif page == "💫 My Style Profile":
                 st.image(img, use_container_width=True)
                 st.caption(row["name"])
     else:
-        pv = eng.preference_vector
-        if pv is not None:
-            recs = sim_engine.find_similar(pv, top_k=16)
-            recs = eng.personalise_ranking(recs, embeddings)
-            recs = recs[~recs["id"].isin(prof["liked_ids"])].head(8)
-
-            if not recs.empty:
+        # Use new vectorised engine when available, fall back to old
+        if new_engine is not None:
+            pv = UserProfile.get_preference_vector(uid)
+            liked_idx = UserProfile.liked_indices(uid)
+            if pv is not None:
+                recs_list = new_engine.find_similar(pv, top_k=16)
+            elif liked_idx:
+                recs_list = new_engine.get_personalized_recommendations(liked_idx, top_k=16)
+            else:
+                recs_list = []
+            recs_list = [r for r in recs_list if r["id"] not in prof["liked_ids"]][:8]
+            if recs_list:
                 rcols = st.columns(4)
-                for col, (_, row) in zip(rcols, recs.head(4).iterrows()):
+                for col, row in zip(rcols, recs_list[:4]):
                     with col:
                         img = load_image_from_url(row["image_url"], size=(200, 260))
                         st.image(img, use_container_width=True)
@@ -717,6 +779,23 @@ elif page == "💫 My Style Profile":
                             f'<span style="color:#C9A96E">£{row["price"]:.2f}</span>',
                             unsafe_allow_html=True,
                         )
+        else:
+            pv = eng.preference_vector
+            if pv is not None:
+                recs = sim_engine.find_similar(pv, top_k=16)
+                recs = eng.personalise_ranking(recs, embeddings)
+                recs = recs[~recs["id"].isin(prof["liked_ids"])].head(8)
+                if not recs.empty:
+                    rcols = st.columns(4)
+                    for col, (_, row) in zip(rcols, recs.head(4).iterrows()):
+                        with col:
+                            img = load_image_from_url(row["image_url"], size=(200, 260))
+                            st.image(img, use_container_width=True)
+                            st.markdown(
+                                f'<b style="font-size:0.85rem">{row["name"]}</b><br>'
+                                f'<span style="color:#C9A96E">£{row["price"]:.2f}</span>',
+                                unsafe_allow_html=True,
+                            )
 
     # ── Reset ─────────────────────────────────────────────────────────────────
     st.markdown('<div class="section-divider"></div>', unsafe_allow_html=True)
@@ -796,7 +875,11 @@ elif page == "👗 Outfit Builder":
                     st.warning("Outfit engine not ready (catalog may be empty).")
                     st.stop()
                 with st.spinner("🎨 Building outfits…"):
-                    outfits = out_engine.generate_outfits(anchor_row, n_outfits=n_outfits)
+                    # New OutfitGenerator generates one outfit dict per call
+                    outfits = [
+                        out_engine.generate_outfit(anchor_row.to_dict(), catalog, n_suggestions=3)
+                        for _ in range(n_outfits)
+                    ]
                 st.session_state["ob_outfits"]   = outfits
                 st.session_state["ob_anchor_id"] = anchor_id
 
@@ -806,34 +889,41 @@ elif page == "👗 Outfit Builder":
             else:
                 for oi, outfit in enumerate(outfits):
                     with st.container():
+                        coh_score = outfit.get("coherence_score", 0)
+                        coh_frac  = coh_score / 100.0
                         st.markdown(
                             f'<div class="outfit-card">'
                             f'<b style="color:#C9A96E;font-size:1rem">'
-                            f'Look {oi+1}: {outfit["outfit_name"]}</b>',
+                            f'Look {oi+1}</b>',
                             unsafe_allow_html=True,
                         )
-                        coh = outfit["coherence"]
                         st.markdown(
-                            score_bar_html(coh, f"Coherence: {coh:.0%}"),
+                            score_bar_html(coh_frac, f"Coherence: {coh_score:.0f}/100"),
                             unsafe_allow_html=True,
                         )
 
-                        item_cols = st.columns(min(5, len(outfit["items"])))
-                        for ic, item in zip(item_cols, outfit["items"]):
+                        # Flatten seed + all pair items into one list for display
+                        all_items = [outfit["seed"]]
+                        for slot_items in outfit.get("pairs", {}).values():
+                            if slot_items:
+                                all_items.append(slot_items[0])
+
+                        item_cols = st.columns(min(5, len(all_items)))
+                        for ic, item in zip(item_cols, all_items):
                             with ic:
                                 iimg = load_image_from_url(
-                                    item["image_url"], size=(160, 200)
+                                    item.get("image_url", ""), size=(160, 200)
                                 )
                                 st.image(iimg, use_container_width=True)
                                 st.markdown(
                                     f'<span style="font-size:0.75rem;color:#C0C0C0">'
-                                    f'{item["name"][:28]}</span><br>'
+                                    f'{str(item.get("name",""))[:28]}</span><br>'
                                     f'<span style="color:#C9A96E;font-size:0.8rem">'
-                                    f'£{item["price"]:.2f}</span>',
+                                    f'£{item.get("price",0):.2f}</span>',
                                     unsafe_allow_html=True,
                                 )
                                 st.markdown(
-                                    f'<span class="badge badge-gray">{item["category"]}</span>',
+                                    f'<span class="badge badge-gray">{item.get("category","")}</span>',
                                     unsafe_allow_html=True,
                                 )
 
@@ -858,6 +948,6 @@ elif page == "👗 Outfit Builder":
             "Our outfit engine uses a colour-theory based compatibility matrix. "
             "Here's a simplified view of what colours work together:"
         )
-        from modules.recommendation import _COMPATIBLE_COLORS
-        cc_data = [{"Colour": k, "Pairs Well With": ", ".join(v[:5])} for k, v in _COMPATIBLE_COLORS.items()]
+        from backend.app.services.outfit_generator import OutfitGenerator as _OG
+        cc_data = [{"Colour": k, "Pairs Well With": ", ".join(v[:5])} for k, v in _OG.COMPLEMENTARY_COLORS.items()]
         st.dataframe(pd.DataFrame(cc_data), use_container_width=True, hide_index=True)
