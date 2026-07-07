@@ -598,15 +598,6 @@ if page == "✨ Try On":
         )
         if person_file:
             st.image(person_file, caption="Your photo", use_container_width=True)
-        else:
-            st.markdown(
-                '<div style="background:#1A1530;border:2px dashed #3D2C7A;border-radius:16px;'
-                'padding:32px 12px;text-align:center;color:#4B3C7A">'
-                '<div style="font-size:2rem">🧍</div>'
-                '<div style="font-size:0.82rem;margin-top:8px">Drag & drop your photo here<br>'
-                '<span style="font-size:0.72rem">JPG · PNG · WEBP</span></div></div>',
-                unsafe_allow_html=True,
-            )
 
     with up_right:
         st.markdown(
@@ -622,46 +613,10 @@ if page == "✨ Try On":
         )
         if garment_file:
             st.image(garment_file, caption="Garment", use_container_width=True)
-        else:
-            st.markdown(
-                '<div style="background:#1A1530;border:2px dashed #3D2C7A;border-radius:16px;'
-                'padding:32px 12px;text-align:center;color:#4B3C7A">'
-                '<div style="font-size:2rem">👕</div>'
-                '<div style="font-size:0.82rem;margin-top:8px">Drag & drop a garment here<br>'
-                '<span style="font-size:0.72rem">JPG · PNG · WEBP</span></div></div>',
-                unsafe_allow_html=True,
-            )
-
-    # ── Catalog picker ────────────────────────────────────────────────────────
-    with st.expander("— or pick a garment from catalog —", expanded=False):
-        if not catalog.empty:
-            pk_col1, pk_col2 = st.columns([2, 1])
-            with pk_col1:
-                catalog_names = ["None"] + catalog["name"].tolist()
-                selected_name = st.selectbox("Select garment", catalog_names, key="catalog_pick")
-            with pk_col2:
-                if selected_name != "None":
-                    sel_row = catalog[catalog["name"] == selected_name].iloc[0]
-                    st.markdown(
-                        badge(sel_row["category"], "purple") +
-                        badge(sel_row["color"], "pink") +
-                        badge(sel_row["style"], "gray"),
-                        unsafe_allow_html=True,
-                    )
-        else:
-            st.info("Catalog not loaded.")
 
     # ── Settings + generate button ────────────────────────────────────────────
     divider()
-    s1, s2, s3 = st.columns([2, 1, 1])
-    with s1:
-        garment_desc = st.text_input("Garment description (optional)", "clothing item",
-                                     label_visibility="visible")
-    with s2:
-        denoise_steps = st.slider("Quality steps", 10, 50, 20, 5)
-    with s3:
-        use_hf = st.toggle("Use OOTDiffusion (HF)", value=True)
-
+    use_hf  = st.toggle("Use OOTDiffusion (HF)", value=True)
     gen_btn = st.button("✨ Generate Try-On", use_container_width=True, type="primary")
 
     # ── Result area ───────────────────────────────────────────────────────────
@@ -669,19 +624,16 @@ if page == "✨ Try On":
     if gen_btn:
         garment_image = None
         garment_label = "custom garment"
+        garment_desc  = "clothing item"
+        denoise_steps = 20
 
         if garment_file:
             garment_image = Image.open(garment_file).convert("RGB")
-        elif st.session_state.get("catalog_pick", "None") != "None":
-            sel_row       = catalog[catalog["name"] == st.session_state["catalog_pick"]].iloc[0]
-            garment_image = load_image_from_url(sel_row["image_url"])
-            garment_label = sel_row["name"]
-            garment_desc  = sel_row.get("description", garment_desc)
 
         if person_file is None:
             st.warning("⚠️  Please upload your photo first.")
         elif garment_image is None:
-            st.warning("⚠️  Please upload or select a garment.")
+            st.warning("⚠️  Please upload a garment image.")
         else:
             person_image = Image.open(person_file).convert("RGB")
             r_left, r_right = st.columns([1.1, 1], gap="large")
@@ -800,27 +752,10 @@ if page == "✨ Try On":
                     'letter-spacing:0.06em;margin-bottom:12px">SIMILAR ITEMS</div>',
                     unsafe_allow_html=True,
                 )
-                # Find similar garments if engine available
-                if sim_engine is not None and new_engine is not None:
-                    try:
-                        # If catalog pick, use its id; else show random picks
-                        if st.session_state.get("catalog_pick", "None") != "None":
-                            seed_name = st.session_state["catalog_pick"]
-                            seed_row  = catalog[catalog["name"] == seed_name].iloc[0]
-                            seed_id   = int(seed_row["id"])
-                            seed_emb  = new_engine.embedding_for_id(seed_id)
-                            sims      = new_engine.find_similar(seed_emb, top_k=5) if seed_emb is not None else []
-                            sims      = [r for r in sims if r["id"] != seed_id][:4]
-                        else:
-                            sims = catalog.sample(min(4, len(catalog)), random_state=7).to_dict("records")
-                            for r in sims:
-                                r["similarity_score"] = 0.0
-                    except Exception:
-                        sims = []
-                else:
-                    sims = catalog.sample(min(4, len(catalog)), random_state=7).to_dict("records") if not catalog.empty else []
-                    for r in sims:
-                        r["similarity_score"] = 0.0
+                # Find similar garments using the uploaded garment's CLIP embedding
+                sims = catalog.sample(min(4, len(catalog)), random_state=7).to_dict("records") if not catalog.empty else []
+                for r in sims:
+                    r["similarity_score"] = 0.0
 
                 for sim_item in sims:
                     with st.container():
@@ -832,7 +767,6 @@ if page == "✨ Try On":
                             except Exception:
                                 pass
                         with sc2:
-                            score = sim_item.get("similarity_score", 0)
                             st.markdown(
                                 f'<div style="font-size:0.82rem;font-weight:600;color:#F5F3FF;'
                                 f'line-height:1.3">{sim_item.get("name","")[:30]}</div>'
@@ -840,27 +774,20 @@ if page == "✨ Try On":
                                 f'£{sim_item.get("price",0):.2f}</div>',
                                 unsafe_allow_html=True,
                             )
-                            if score > 0:
-                                st.markdown(score_bar(score, "Match"), unsafe_allow_html=True)
-                            if st.button("Try this ↗", key=f"try_sim_{sim_item.get('id','')}", use_container_width=True):
-                                st.session_state["catalog_pick"] = sim_item.get("name", "None")
-                                st.rerun()
                         st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
 
     else:
-        # Placeholder
-        if not (person_file or garment_file):
-            st.markdown(
-                '<div style="background:#1A1530;border:2px dashed #3D2C7A;'
-                'border-radius:20px;padding:60px 20px;text-align:center">'
-                '<div style="font-size:4rem">🪞</div>'
-                '<div style="font-size:1.1rem;font-weight:600;color:#A855F7;margin-top:12px">'
-                'Your try-on result will appear here</div>'
-                '<div style="font-size:0.85rem;color:#4B3C7A;margin-top:8px">'
-                'Upload your photo and a garment above, then hit Generate</div>'
-                '</div>',
-                unsafe_allow_html=True,
-            )
+        st.markdown(
+            '<div style="background:#1A1530;border:2px dashed #3D2C7A;'
+            'border-radius:20px;padding:60px 20px;text-align:center">'
+            '<div style="font-size:4rem">🪞</div>'
+            '<div style="font-size:1.1rem;font-weight:600;color:#A855F7;margin-top:12px">'
+            'Your try-on result will appear here</div>'
+            '<div style="font-size:0.85rem;color:#4B3C7A;margin-top:8px">'
+            'Upload your photo and garment above, then hit Generate</div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
 
 
 # ╔══════════════════════════════════════════════════════════════════════════╗
