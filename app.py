@@ -776,6 +776,348 @@ if page == "✨ Try On":
                             )
                         st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
 
+            # ══════════════════════════════════════════════════════════
+            #  AI STYLE ANALYSIS PANEL (below both result columns)
+            # ══════════════════════════════════════════════════════════
+            divider()
+            st.markdown(
+                '<div style="font-size:1.25rem;font-weight:700;'
+                'background:linear-gradient(135deg,#A855F7,#EC4899);'
+                '-webkit-background-clip:text;-webkit-text-fill-color:transparent;'
+                'background-clip:text;margin-bottom:4px">🤖 AI Style Analysis</div>'
+                '<div style="font-size:0.82rem;color:#7C69B0;margin-bottom:18px">'
+                'Personalised recommendations derived from your photo — skin tone, '
+                'body type, colour palette, and fit advice.</div>',
+                unsafe_allow_html=True,
+            )
+
+            try:
+                from modules.style_advisor import (
+                    analyze_skin_tone, analyze_body_type,
+                    catalog_recs_for_skin, catalog_recs_for_body,
+                )
+
+                with st.spinner("Analysing your photo…"):
+                    skin = analyze_skin_tone(person_image)
+                    body = analyze_body_type(pose)
+
+                tab_skin, tab_body, tab_picks, tab_combos, tab_patterns = st.tabs([
+                    "🎨 Skin Tone & Colours",
+                    "👤 Body Type & Fits",
+                    "👗 Catalog Picks",
+                    "🔥 Trending Combos",
+                    "✏️ Patterns & Tips",
+                ])
+
+                # ── TAB 1: Skin Tone & Colours ────────────────────────
+                with tab_skin:
+                    sk1, sk2 = st.columns([1, 1.6], gap="large")
+                    with sk1:
+                        st.markdown(
+                            f'<div style="background:#1A1530;border:1px solid #3D2C7A;'
+                            f'border-radius:16px;padding:20px;text-align:center">'
+                            f'<div style="width:70px;height:70px;border-radius:50%;'
+                            f'background:{skin["skin_hex"]};margin:0 auto 12px;'
+                            f'border:3px solid #7C3AED;box-shadow:0 0 20px {skin["skin_hex"]}55"></div>'
+                            f'<div style="font-size:1rem;font-weight:700;color:#F5F3FF">'
+                            f'{skin["skin_name"]}</div>'
+                            f'<div style="font-size:0.75rem;color:#7C3AED;margin:6px 0">'
+                            f'{skin["depth"].upper()} · {skin["undertone"].upper()}</div>'
+                            f'<div style="font-size:0.78rem;color:#A78BFA;line-height:1.5">'
+                            f'{skin["description"]}</div>'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+                        st.markdown(
+                            f'<div style="background:#1A1530;border:1px solid #2D2550;'
+                            f'border-radius:12px;padding:14px;margin-top:12px;text-align:center">'
+                            f'<div style="font-size:0.72rem;color:#7C3AED;font-weight:600;'
+                            f'letter-spacing:0.06em;margin-bottom:8px">SEASONAL PALETTE</div>'
+                            f'<div style="font-size:0.95rem;font-weight:700;color:#A855F7">'
+                            f'{skin["season_name"]}</div>'
+                            f'<div style="font-size:0.75rem;color:#7C69B0;margin-top:4px;line-height:1.5">'
+                            f'{skin["season_desc"]}</div>'
+                            f'<div style="font-size:0.75rem;color:#C026D3;margin-top:8px">'
+                            f'✨ Metals: {skin["metals"]}</div>'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+
+                    with sk2:
+                        st.markdown(
+                            '<div style="font-size:0.75rem;font-weight:600;color:#A855F7;'
+                            'letter-spacing:0.06em;margin-bottom:10px">YOUR BEST COLOURS</div>',
+                            unsafe_allow_html=True,
+                        )
+                        swatches_html = "".join(
+                            f'<span style="display:inline-block;width:32px;height:32px;'
+                            f'border-radius:50%;background:{h};margin:4px;border:2px solid #3D2C7A;'
+                            f'box-shadow:0 2px 8px {h}55" title="{h}"></span>'
+                            for h in skin["hex_swatches"]
+                        )
+                        st.markdown(
+                            f'<div style="margin-bottom:14px">{swatches_html}</div>',
+                            unsafe_allow_html=True,
+                        )
+                        best_tags = "".join(
+                            f'<span style="display:inline-block;background:#7C3AED22;'
+                            f'color:#C4B5FD;border:1px solid #7C3AED44;border-radius:20px;'
+                            f'padding:3px 10px;font-size:0.72rem;margin:2px">{c}</span>'
+                            for c in skin["best_colors"]
+                        )
+                        st.markdown(
+                            f'<div style="margin-bottom:12px">{best_tags}</div>',
+                            unsafe_allow_html=True,
+                        )
+
+                        if skin["avoid_colors"]:
+                            st.markdown(
+                                '<div style="font-size:0.75rem;font-weight:600;color:#EC4899;'
+                                'letter-spacing:0.06em;margin:10px 0 6px">COLOURS TO AVOID</div>',
+                                unsafe_allow_html=True,
+                            )
+                            avoid_tags = "".join(
+                                f'<span style="display:inline-block;background:#EC489922;'
+                                f'color:#F9A8D4;border:1px solid #EC489944;border-radius:20px;'
+                                f'padding:3px 10px;font-size:0.72rem;margin:2px">✗ {c}</span>'
+                                for c in skin["avoid_colors"]
+                            )
+                            st.markdown(avoid_tags, unsafe_allow_html=True)
+
+                        st.markdown(
+                            '<div style="font-size:0.75rem;font-weight:600;color:#A78BFA;'
+                            'letter-spacing:0.06em;margin:10px 0 6px">SAFE NEUTRALS</div>',
+                            unsafe_allow_html=True,
+                        )
+                        neutral_tags = "".join(
+                            f'<span style="display:inline-block;background:#2D2550;'
+                            f'color:#DDD6FE;border:1px solid #3D3060;border-radius:20px;'
+                            f'padding:3px 10px;font-size:0.72rem;margin:2px">{c}</span>'
+                            for c in skin["neutrals"]
+                        )
+                        st.markdown(neutral_tags, unsafe_allow_html=True)
+
+                # ── TAB 2: Body Type & Fits ───────────────────────────
+                with tab_body:
+                    bt1, bt2 = st.columns([1, 1.6], gap="large")
+                    with bt1:
+                        st.markdown(
+                            f'<div style="background:#1A1530;border:1px solid #3D2C7A;'
+                            f'border-radius:16px;padding:24px;text-align:center">'
+                            f'<div style="font-size:4rem;margin-bottom:8px">{body["icon"]}</div>'
+                            f'<div style="font-size:1.2rem;font-weight:700;color:#A855F7">'
+                            f'{body["label"]} Shape</div>'
+                            f'<div style="font-size:0.8rem;color:#A78BFA;margin-top:8px;'
+                            f'line-height:1.6">{body["description"]}</div>'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+                        st.markdown(
+                            f'<div style="background:linear-gradient(135deg,#7C3AED22,#C026D322);'
+                            f'border:1px solid #7C3AED44;border-radius:12px;padding:14px;'
+                            f'margin-top:12px">'
+                            f'<div style="font-size:0.72rem;color:#A855F7;font-weight:600;'
+                            f'letter-spacing:0.06em;margin-bottom:6px">💡 STYLE TIP</div>'
+                            f'<div style="font-size:0.82rem;color:#DDD6FE;line-height:1.6">'
+                            f'{body["style_tip"]}</div>'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+
+                    with bt2:
+                        def _tag_list(items, color="#7C3AED", bg="#7C3AED22"):
+                            return "".join(
+                                f'<span style="display:inline-block;background:{bg};color:{color};'
+                                f'border:1px solid {color}44;border-radius:20px;'
+                                f'padding:3px 12px;font-size:0.75rem;margin:3px">✓ {i}</span>'
+                                for i in items
+                            )
+
+                        def _avoid_list(items):
+                            return "".join(
+                                f'<span style="display:inline-block;background:#EC489922;color:#F9A8D4;'
+                                f'border:1px solid #EC489944;border-radius:20px;'
+                                f'padding:3px 12px;font-size:0.75rem;margin:3px">✗ {i}</span>'
+                                for i in items
+                            )
+
+                        st.markdown(
+                            '<div style="font-size:0.75rem;font-weight:600;color:#A855F7;'
+                            'letter-spacing:0.06em;margin-bottom:6px">BEST SILHOUETTES</div>'
+                            + _tag_list(body["best_silhouettes"])
+                            + '<div style="font-size:0.75rem;font-weight:600;color:#A855F7;'
+                            'letter-spacing:0.06em;margin:12px 0 6px">BEST FITS</div>'
+                            + _tag_list(body["best_fits"], "#C026D3", "#C026D322")
+                            + '<div style="font-size:0.75rem;font-weight:600;color:#EC4899;'
+                            'letter-spacing:0.06em;margin:12px 0 6px">AVOID</div>'
+                            + _avoid_list(body["avoid"]),
+                            unsafe_allow_html=True,
+                        )
+
+                # ── TAB 3: Catalog Picks ──────────────────────────────
+                with tab_picks:
+                    p1, p2 = st.columns(2, gap="large")
+                    with p1:
+                        st.markdown(
+                            '<div style="font-size:0.8rem;font-weight:600;color:#A855F7;'
+                            'margin-bottom:12px">🎨 PICKS FOR YOUR SKIN TONE</div>',
+                            unsafe_allow_html=True,
+                        )
+                        skin_recs = catalog_recs_for_skin(skin, catalog, top_k=4)
+                        if not skin_recs.empty:
+                            sc = st.columns(2, gap="small")
+                            for col, (_, row) in zip(sc * 4, skin_recs.iterrows()):
+                                with col:
+                                    img = load_image_from_url(row["image_url"], size=(160, 200))
+                                    st.image(img, use_container_width=True)
+                                    st.markdown(
+                                        f'<div style="font-size:0.72rem;font-weight:600;'
+                                        f'color:#DDD6FE">{row["name"][:22]}</div>'
+                                        f'<div style="font-size:0.72rem;background:linear-gradient'
+                                        f'(135deg,#A855F7,#EC4899);-webkit-background-clip:text;'
+                                        f'-webkit-text-fill-color:transparent;background-clip:text;'
+                                        f'font-weight:700">£{row["price"]:.2f}</div>'
+                                        + badge(row["color"], "purple"),
+                                        unsafe_allow_html=True,
+                                    )
+                    with p2:
+                        st.markdown(
+                            '<div style="font-size:0.8rem;font-weight:600;color:#C026D3;'
+                            'margin-bottom:12px">👤 PICKS FOR YOUR BODY TYPE</div>',
+                            unsafe_allow_html=True,
+                        )
+                        body_recs = catalog_recs_for_body(body, catalog, top_k=4)
+                        if not body_recs.empty:
+                            bc = st.columns(2, gap="small")
+                            for col, (_, row) in zip(bc * 4, body_recs.iterrows()):
+                                with col:
+                                    img = load_image_from_url(row["image_url"], size=(160, 200))
+                                    st.image(img, use_container_width=True)
+                                    st.markdown(
+                                        f'<div style="font-size:0.72rem;font-weight:600;'
+                                        f'color:#DDD6FE">{row["name"][:22]}</div>'
+                                        f'<div style="font-size:0.72rem;background:linear-gradient'
+                                        f'(135deg,#A855F7,#EC4899);-webkit-background-clip:text;'
+                                        f'-webkit-text-fill-color:transparent;background-clip:text;'
+                                        f'font-weight:700">£{row["price"]:.2f}</div>'
+                                        + badge(row["category"], "pink"),
+                                        unsafe_allow_html=True,
+                                    )
+
+                # ── TAB 4: Trending Combos ────────────────────────────
+                with tab_combos:
+                    if out_engine is not None and not catalog.empty:
+                        st.markdown(
+                            '<div style="font-size:0.8rem;color:#7C69B0;margin-bottom:16px">'
+                            'Complete outfit suggestions tailored to your body type — '
+                            'generated by the colour-theory compatibility engine.</div>',
+                            unsafe_allow_html=True,
+                        )
+                        pref_cats = body.get("preferred_categories", ["Tops"])
+                        seed_pool = catalog[catalog["category"].isin(pref_cats)]
+                        if seed_pool.empty:
+                            seed_pool = catalog
+                        seed_row = seed_pool.sample(1, random_state=17).iloc[0]
+
+                        with st.spinner("Building trending combos…"):
+                            combos = [
+                                out_engine.generate_outfit(
+                                    seed_row.to_dict(), catalog, n_suggestions=3
+                                )
+                                for _ in range(2)
+                            ]
+
+                        for ci, combo in enumerate(combos):
+                            coh = float(combo.get("coherence_score", 0))
+                            st.markdown(
+                                f'<div class="outfit-board">'
+                                f'<div class="outfit-board-title">Trending Look {ci+1} &nbsp;'
+                                f'<span style="color:#C026D3">·</span>&nbsp;'
+                                f'Coherence <b style="color:#A855F7">{coh:.0f}/100</b></div>',
+                                unsafe_allow_html=True,
+                            )
+                            combo_items = [combo["seed"]]
+                            for slot in combo.get("pairs", {}).values():
+                                if slot:
+                                    combo_items.append(slot[0])
+                            cc = st.columns(min(5, len(combo_items)), gap="small")
+                            for col, item in zip(cc, combo_items):
+                                with col:
+                                    ci_img = load_image_from_url(
+                                        item.get("image_url", ""), size=(130, 170)
+                                    )
+                                    st.image(ci_img, use_container_width=True)
+                                    st.markdown(
+                                        f'<div style="font-size:0.7rem;color:#DDD6FE;'
+                                        f'font-weight:600">{item.get("name","")[:20]}</div>'
+                                        + badge(item.get("category",""), "gray"),
+                                        unsafe_allow_html=True,
+                                    )
+                            st.markdown("</div>", unsafe_allow_html=True)
+                    else:
+                        st.info("Outfit engine not loaded — catalog may be empty.")
+
+                # ── TAB 5: Patterns & Tips ────────────────────────────
+                with tab_patterns:
+                    pt1, pt2 = st.columns(2, gap="large")
+                    with pt1:
+                        st.markdown(
+                            '<div style="font-size:0.8rem;font-weight:600;color:#A855F7;'
+                            'margin-bottom:10px">✅ PATTERNS THAT WORK FOR YOU</div>',
+                            unsafe_allow_html=True,
+                        )
+                        good_tags = "".join(
+                            f'<div style="background:#1A1530;border:1px solid #2D2550;'
+                            f'border-radius:10px;padding:10px 14px;margin-bottom:8px;'
+                            f'color:#DDD6FE;font-size:0.8rem">✓ {p}</div>'
+                            for p in body["best_patterns"]
+                        )
+                        st.markdown(good_tags, unsafe_allow_html=True)
+
+                    with pt2:
+                        st.markdown(
+                            '<div style="font-size:0.8rem;font-weight:600;color:#EC4899;'
+                            'margin-bottom:10px">❌ PATTERNS / STYLES TO AVOID</div>',
+                            unsafe_allow_html=True,
+                        )
+                        avoid_tags = "".join(
+                            f'<div style="background:#EC489911;border:1px solid #EC489933;'
+                            f'border-radius:10px;padding:10px 14px;margin-bottom:8px;'
+                            f'color:#F9A8D4;font-size:0.8rem">✗ {a}</div>'
+                            for a in body["avoid"]
+                        )
+                        st.markdown(avoid_tags, unsafe_allow_html=True)
+
+                    divider()
+                    st.markdown(
+                        '<div style="font-size:0.8rem;font-weight:600;color:#A855F7;'
+                        'margin-bottom:12px">🧠 COMPLETE STYLE GUIDE FOR YOU</div>',
+                        unsafe_allow_html=True,
+                    )
+                    guide_rows = [
+                        ("👗 Body shape",    body["label"]),
+                        ("🎨 Skin undertone", skin["undertone"].title()),
+                        ("🌊 Skin depth",     skin["depth"].title()),
+                        ("🌸 Seasonal palette", skin["season_name"]),
+                        ("💍 Best metals",    skin["metals"]),
+                        ("👕 Best fits",      ", ".join(body["best_fits"])),
+                        ("📐 Best silhouette", body["best_silhouettes"][0]),
+                        ("🚫 Avoid",          body["avoid"][0] if body["avoid"] else "—"),
+                    ]
+                    for label, value in guide_rows:
+                        st.markdown(
+                            f'<div style="display:flex;justify-content:space-between;'
+                            f'padding:8px 12px;background:#1A1530;border:1px solid #2D2550;'
+                            f'border-radius:8px;margin-bottom:4px">'
+                            f'<span style="color:#A78BFA;font-size:0.8rem">{label}</span>'
+                            f'<span style="color:#F5F3FF;font-size:0.8rem;font-weight:600">'
+                            f'{value}</span></div>',
+                            unsafe_allow_html=True,
+                        )
+
+            except Exception as _sa_err:
+                st.info(f"Style analysis unavailable: {_sa_err}")
+
     else:
         st.markdown(
             '<div style="background:#1A1530;border:2px dashed #3D2C7A;'
