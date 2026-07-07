@@ -532,7 +532,7 @@ with st.sidebar:
 
     page = st.radio(
         "Navigation",
-        ["✨ Try On", "👗 Browse Catalog", "💫 My Style Profile", "🎯 Outfit Builder"],
+        ["✨ Try On", "👗 Browse Catalog", "🤖 AI Picks", "💫 My Style Profile", "🎯 Outfit Builder"],
         label_visibility="collapsed",
     )
 
@@ -1334,3 +1334,323 @@ elif page == "🎯 Outfit Builder":
         from backend.app.services.outfit_generator import OutfitGenerator as _OG
         cc_data = [{"Colour": k, "Pairs Well With": ", ".join(v[:5])} for k, v in _OG.COMPLEMENTARY_COLORS.items()]
         st.dataframe(pd.DataFrame(cc_data), use_container_width=True, hide_index=True)
+
+
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  PAGE 3 — AI PICKS                                                      ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+elif page == "🤖 AI Picks":
+    st.markdown("# 🤖 AI Picks")
+    st.markdown(
+        '<p style="color:#A78BFA;margin-top:-8px">'
+        'Powered by <b style="color:#A855F7">CLIP ViT-B/32</b> embeddings + '
+        '<b style="color:#C026D3">cosine similarity</b>. '
+        'The engine learns your taste from every like and dislike.</p>',
+        unsafe_allow_html=True,
+    )
+    divider()
+
+    uid   = get_user_id()
+    p_eng = get_personalization_engine(uid)
+    prof  = p_eng.get_profile_summary()
+    liked_ids    = set(prof["liked_ids"])
+    disliked_ids = set(prof["disliked_ids"])
+
+    # ── How-it-works banner ──────────────────────────────────────────────────
+    st.markdown(
+        """
+        <div style="display:flex;gap:12px;margin-bottom:24px;flex-wrap:wrap">
+          <div style="flex:1;min-width:180px;background:#1A1530;border:1px solid #2D2550;
+               border-radius:14px;padding:16px 18px">
+            <div style="font-size:1.4rem">🖼️</div>
+            <div style="font-size:0.82rem;font-weight:600;color:#A855F7;margin:6px 0 2px">
+                CLIP Embeddings</div>
+            <div style="font-size:0.75rem;color:#7C69B0;line-height:1.5">
+                Every garment is encoded into a 512-dim visual vector by OpenAI CLIP</div>
+          </div>
+          <div style="flex:1;min-width:180px;background:#1A1530;border:1px solid #2D2550;
+               border-radius:14px;padding:16px 18px">
+            <div style="font-size:1.4rem">📐</div>
+            <div style="font-size:0.82rem;font-weight:600;color:#A855F7;margin:6px 0 2px">
+                Cosine Similarity</div>
+            <div style="font-size:0.75rem;color:#7C69B0;line-height:1.5">
+                Items are ranked by angular distance to your preference vector</div>
+          </div>
+          <div style="flex:1;min-width:180px;background:#1A1530;border:1px solid #2D2550;
+               border-radius:14px;padding:16px 18px">
+            <div style="font-size:1.4rem">❤️</div>
+            <div style="font-size:0.82rem;font-weight:600;color:#C026D3;margin:6px 0 2px">
+                Live Personalisation</div>
+            <div style="font-size:0.75rem;color:#7C69B0;line-height:1.5">
+                Each like/dislike shifts your preference vector in real time</div>
+          </div>
+          <div style="flex:1;min-width:180px;background:#1A1530;border:1px solid #2D2550;
+               border-radius:14px;padding:16px 18px">
+            <div style="font-size:1.4rem">🎯</div>
+            <div style="font-size:0.82rem;font-weight:600;color:#C026D3;margin:6px 0 2px">
+                Zero Cold Start</div>
+            <div style="font-size:0.75rem;color:#7C69B0;line-height:1.5">
+                Before any likes, shows diverse popular picks across all categories</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # ── Engine status ────────────────────────────────────────────────────────
+    has_engine = new_engine is not None
+    col_stat1, col_stat2, col_stat3, col_stat4 = st.columns(4)
+    col_stat1.metric("🧠 CLIP Items",      45 if has_engine else 0)
+    col_stat2.metric("📏 Embedding Dim",   512 if has_engine else "—")
+    col_stat3.metric("❤️ Your Likes",      prof["total_likes"])
+    col_stat4.metric("🎯 Interactions",    prof["interactions"])
+
+    divider()
+
+    # ── Personalised recommendations ─────────────────────────────────────────
+    has_liked = prof["interactions"] > 0
+
+    if not has_engine:
+        st.warning(
+            "CLIP embeddings not found. Run `python scripts/build_embeddings.py` to activate the engine."
+        )
+    elif not has_liked:
+        # Cold-start: show diverse picks across categories
+        st.markdown(
+            '<div style="background:linear-gradient(135deg,#1A1530,#13102A);'
+            'border:1px solid #3D2C7A;border-radius:14px;padding:16px 20px;margin-bottom:20px">'
+            '<div style="font-size:0.85rem;color:#A78BFA">'
+            '💡 <b style="color:#A855F7">Tip:</b> Like items in Browse Catalog '
+            'and the AI will tailor these picks specifically to your taste. '
+            'Until then, here are diverse picks from every category.</div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("### 🌟 Discover — One from Every Category")
+        cats_to_show = ["Tops", "Bottoms", "Outerwear", "Dresses", "Footwear", "Accessories"]
+        discover_cols = st.columns(6, gap="medium")
+        for dcol, cat_name in zip(discover_cols, cats_to_show):
+            subset = catalog[catalog["category"] == cat_name]
+            if subset.empty:
+                continue
+            row = subset.sample(1, random_state=42).iloc[0]
+            with dcol:
+                img = load_image_from_url(row["image_url"], size=(180, 220))
+                st.image(img, use_container_width=True)
+                st.markdown(
+                    f'<div style="font-size:0.72rem;font-weight:600;color:#A855F7;'
+                    f'letter-spacing:0.05em">{cat_name.upper()}</div>'
+                    f'<div style="font-size:0.78rem;color:#DDD6FE;font-weight:600;'
+                    f'margin:2px 0">{row["name"][:22]}</div>'
+                    f'<div style="font-size:0.78rem;background:linear-gradient(135deg,#A855F7,#EC4899);'
+                    f'-webkit-background-clip:text;-webkit-text-fill-color:transparent;'
+                    f'background-clip:text;font-weight:700">£{row["price"]:.2f}</div>',
+                    unsafe_allow_html=True,
+                )
+
+        divider()
+        st.markdown("### 🔀 Random Deep Cuts — Items You Haven't Seen")
+        deep_sample = catalog.sample(min(8, len(catalog)), random_state=99)
+        dcols = st.columns(4, gap="medium")
+        for dcol, (_, row) in zip(dcols, deep_sample.head(4).iterrows()):
+            iid = int(row["id"])
+            with dcol:
+                img = load_image_from_url(row["image_url"], size=(220, 280))
+                st.markdown('<div class="vt-card">', unsafe_allow_html=True)
+                st.image(img, use_container_width=True)
+                st.markdown(
+                    f'<div class="vt-card-title">{row["name"]}</div>'
+                    f'<div class="vt-card-price">£{row["price"]:.2f}</div>'
+                    + badge(row["color"], "purple") + badge(row["style"], "gray"),
+                    unsafe_allow_html=True,
+                )
+                bc1, bc2 = st.columns(2)
+                with bc1:
+                    heart = "❤️" if iid in liked_ids else "🤍"
+                    if st.button(heart, key=f"ai_like_cold_{iid}", help="Like"):
+                        emb = embeddings.get(iid)
+                        if emb is not None:
+                            p_eng.record_like(iid, emb, row.to_dict())
+                        if new_engine is not None:
+                            new_emb = new_engine.embedding_for_id(iid)
+                            idx     = new_engine.index_for_id(iid)
+                            if new_emb is not None and idx is not None:
+                                UserProfile.record_interaction(uid, idx, new_emb, liked=True)
+                        st.rerun()
+                with bc2:
+                    if st.button("≈ Similar", key=f"ai_sim_cold_{iid}"):
+                        st.session_state["ai_similar_to"] = iid
+                        st.rerun()
+                st.markdown("</div>", unsafe_allow_html=True)
+
+    else:
+        # ── Personalised mode ────────────────────────────────────────────────
+        pv        = UserProfile.get_preference_vector(uid)
+        liked_idx = UserProfile.liked_indices(uid)
+
+        if pv is not None:
+            raw_recs  = new_engine.find_similar(pv, top_k=30)
+        elif liked_idx:
+            raw_recs  = new_engine.get_personalized_recommendations(liked_idx, top_k=30)
+        else:
+            raw_recs  = []
+
+        recs_all  = [r for r in raw_recs if r["id"] not in liked_ids]
+
+        # ── Personalised picks ────────────────────────────────────────────────
+        st.markdown("### ✨ Personalised For You")
+        st.markdown(
+            f'<div style="font-size:0.8rem;color:#7C69B0;margin-bottom:16px">'
+            f'Based on <b style="color:#A855F7">{prof["total_likes"]} likes</b> · '
+            f'Sorted by CLIP cosine similarity to your preference vector</div>',
+            unsafe_allow_html=True,
+        )
+
+        top_recs = recs_all[:8]
+        if top_recs:
+            row1, row2 = top_recs[:4], top_recs[4:8]
+            for rec_row in [row1, row2]:
+                rcols = st.columns(4, gap="medium")
+                for rcol, item in zip(rcols, rec_row):
+                    iid = item["id"]
+                    with rcol:
+                        img = load_image_from_url(item["image_url"], size=(220, 280))
+                        score = item.get("similarity_score", 0)
+                        st.markdown('<div class="vt-card">', unsafe_allow_html=True)
+                        st.image(img, use_container_width=True)
+                        st.markdown(
+                            f'<div class="vt-card-title">{item["name"]}</div>'
+                            f'<div class="vt-card-price">£{item["price"]:.2f}</div>'
+                            + badge(item["color"], "purple")
+                            + badge(item["style"], "gray"),
+                            unsafe_allow_html=True,
+                        )
+                        st.markdown(score_bar(score, "Match"), unsafe_allow_html=True)
+                        bc1, bc2 = st.columns(2)
+                        with bc1:
+                            heart = "❤️" if iid in liked_ids else "🤍"
+                            if st.button(heart, key=f"ai_like_{iid}", help="Like"):
+                                cat_row = catalog[catalog["id"] == iid]
+                                if not cat_row.empty:
+                                    emb = embeddings.get(iid)
+                                    if emb is not None:
+                                        p_eng.record_like(iid, emb, cat_row.iloc[0].to_dict())
+                                new_emb = new_engine.embedding_for_id(iid)
+                                idx     = new_engine.index_for_id(iid)
+                                if new_emb is not None and idx is not None:
+                                    UserProfile.record_interaction(uid, idx, new_emb, liked=True)
+                                st.rerun()
+                        with bc2:
+                            if st.button("≈", key=f"ai_sim_{iid}", help="Find similar"):
+                                st.session_state["ai_similar_to"] = iid
+                                st.rerun()
+                        st.markdown("</div>", unsafe_allow_html=True)
+        else:
+            st.info("Not enough data yet — like a few more items.")
+
+        divider()
+
+        # ── Category breakdown ────────────────────────────────────────────────
+        st.markdown("### 📂 Top Picks by Category")
+        cats_with_recs = {}
+        for r in recs_all:
+            cat_name = r.get("category", "Other")
+            if cat_name not in cats_with_recs:
+                cats_with_recs[cat_name] = []
+            if len(cats_with_recs[cat_name]) < 3:
+                cats_with_recs[cat_name].append(r)
+
+        for cat_name, cat_recs in cats_with_recs.items():
+            with st.expander(f"{cat_name} — {len(cat_recs)} picks", expanded=False):
+                exp_cols = st.columns(min(3, len(cat_recs)), gap="medium")
+                for ecol, item in zip(exp_cols, cat_recs):
+                    iid = item["id"]
+                    with ecol:
+                        img   = load_image_from_url(item["image_url"], size=(200, 260))
+                        score = item.get("similarity_score", 0)
+                        st.image(img, use_container_width=True)
+                        st.markdown(
+                            f'<div class="vt-card-title">{item["name"]}</div>'
+                            f'<div class="vt-card-price">£{item["price"]:.2f}</div>',
+                            unsafe_allow_html=True,
+                        )
+                        st.markdown(score_bar(score, "Match"), unsafe_allow_html=True)
+
+        divider()
+
+        # ── Preference vector visualisation ──────────────────────────────────
+        st.markdown("### 🧠 Your Preference Vector (Taste Map)")
+        st.markdown(
+            '<div style="font-size:0.78rem;color:#7C69B0;margin-bottom:12px">'
+            'This is the average CLIP embedding of everything you liked — '
+            'the AI uses it as your style fingerprint to rank all 45 garments.</div>',
+            unsafe_allow_html=True,
+        )
+        if pv is not None:
+            # Show first 64 dimensions as a heatmap-style bar chart
+            dims  = np.array(pv[:64])
+            colors = ["#A855F7" if v >= 0 else "#EC4899" for v in dims]
+            fig_pv = go.Figure(go.Bar(
+                x=list(range(len(dims))),
+                y=dims.tolist(),
+                marker=dict(color=colors, line=dict(width=0)),
+                hovertemplate="Dim %{x}: %{y:.4f}<extra></extra>",
+            ))
+            fig_pv.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=0, r=0, t=0, b=0),
+                height=160,
+                xaxis=dict(
+                    showgrid=False, zeroline=False,
+                    tickfont=dict(color="#4B3C7A", size=9),
+                    title=dict(text="Embedding dimension (first 64 of 512)", font=dict(color="#4B3C7A", size=10)),
+                ),
+                yaxis=dict(
+                    showgrid=True, gridcolor="#2D2550", zeroline=True, zerolinecolor="#3D2C7A",
+                    tickfont=dict(color="#4B3C7A", size=9),
+                ),
+                font=dict(color="#DDD6FE"),
+            )
+            st.plotly_chart(fig_pv, use_container_width=True, config={"displayModeBar": False})
+            st.caption(
+                f"Purple = positive activation · Pink = negative · "
+                f"Vector norm: {float(np.linalg.norm(pv)):.4f}"
+            )
+
+    # ── Similar items panel ──────────────────────────────────────────────────
+    if "ai_similar_to" in st.session_state and new_engine is not None:
+        anchor_id  = st.session_state["ai_similar_to"]
+        anchor_row = catalog[catalog["id"] == anchor_id]
+        if not anchor_row.empty:
+            anchor = anchor_row.iloc[0]
+            divider()
+            st.markdown(
+                f'<div style="font-size:0.95rem;font-weight:700;color:#A855F7;margin-bottom:14px">'
+                f'🔍 Visually Similar to: <span style="color:#F5F3FF">{anchor["name"]}</span></div>',
+                unsafe_allow_html=True,
+            )
+            emb_q = new_engine.embedding_for_id(anchor_id)
+            sims  = new_engine.find_similar(emb_q, top_k=9) if emb_q is not None else []
+            sims  = [r for r in sims if r["id"] != anchor_id][:4]
+
+            if sims:
+                sim_cols = st.columns(4, gap="medium")
+                for scol, item in zip(sim_cols, sims):
+                    with scol:
+                        simg  = load_image_from_url(item["image_url"], size=(200, 260))
+                        score = item.get("similarity_score", 0)
+                        st.image(simg, use_container_width=True)
+                        st.markdown(
+                            f'<div class="vt-card-title">{item["name"]}</div>'
+                            f'<div class="vt-card-price">£{item["price"]:.2f}</div>',
+                            unsafe_allow_html=True,
+                        )
+                        st.markdown(score_bar(score, "CLIP Match"), unsafe_allow_html=True)
+            else:
+                st.info("No similar items found.")
+
+            if st.button("✖ Close similar panel", key="ai_close_sim"):
+                del st.session_state["ai_similar_to"]
+                st.rerun()
