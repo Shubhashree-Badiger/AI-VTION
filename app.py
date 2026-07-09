@@ -536,6 +536,8 @@ with st.sidebar:
     ]
     if "nav_radio" not in st.session_state:
         st.session_state["nav_radio"] = "🏠 Home"
+    if "pending_nav" in st.session_state:
+        st.session_state["nav_radio"] = st.session_state.pop("pending_nav")
 
     page = st.radio(
         "Navigation",
@@ -603,7 +605,7 @@ if page == "🏠 Home":
     hc1, hc2, hc3 = st.columns([1, 1, 1])
     with hc2:
         if st.button("✨ Start Your Try-On", use_container_width=True, type="primary"):
-            st.session_state["nav_radio"] = "✨ Try On"
+            st.session_state["pending_nav"] = "✨ Try On"
             st.rerun()
 
     divider()
@@ -659,7 +661,7 @@ if page == "🏠 Home":
                 )
                 if st.button("Try this on →", key=f"home_try_{row['id']}", use_container_width=True):
                     st.session_state["preload_garment_id"] = int(row["id"])
-                    st.session_state["nav_radio"] = "✨ Try On"
+                    st.session_state["pending_nav"] = "✨ Try On"
                     st.rerun()
                 st.markdown("</div>", unsafe_allow_html=True)
     else:
@@ -1422,7 +1424,7 @@ elif page == "👗 Browse Catalog":
                     with bc4:
                         if st.button("👕", key=f"tryon_{iid}", help="Try this on"):
                             st.session_state["preload_garment_id"] = iid
-                            st.session_state["nav_radio"] = "✨ Try On"
+                            st.session_state["pending_nav"] = "✨ Try On"
                             st.rerun()
                     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -1695,7 +1697,7 @@ elif page == "🎯 Outfit Builder":
         )
         if st.button("👕 Try This Outfit On", use_container_width=True):
             st.session_state["preload_garment_id"] = anchor_id
-            st.session_state["nav_radio"] = "✨ Try On"
+            st.session_state["pending_nav"] = "✨ Try On"
             st.rerun()
 
     with outfits_col:
