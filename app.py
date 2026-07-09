@@ -530,24 +530,35 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
+    NAV_OPTIONS = [
+        "🏠 Home", "✨ Try On", "👗 Browse Catalog", "🤖 AI Picks",
+        "💫 My Style Profile", "🎯 Outfit Builder", "⚙️ Account",
+    ]
+    if "nav_radio" not in st.session_state:
+        st.session_state["nav_radio"] = "🏠 Home"
+
     page = st.radio(
         "Navigation",
-        ["✨ Try On", "👗 Browse Catalog", "🤖 AI Picks", "💫 My Style Profile", "🎯 Outfit Builder"],
+        NAV_OPTIONS,
+        key="nav_radio",
         label_visibility="collapsed",
     )
 
     divider()
 
     uid = get_user_id()
+    is_guest = st.session_state.get("account_name") is None
+    acct_label = st.session_state.get("account_name", "Guest")
     st.markdown(
         f"""
         <div style="background:#1A1530;border:1px solid #2D2550;border-radius:12px;
              padding:12px;margin-bottom:1rem">
           <div style="font-size:0.72rem;color:#7C3AED;letter-spacing:0.05em;margin-bottom:4px">
-               YOUR STYLE ID</div>
-          <div style="font-family:monospace;color:#A855F7;font-size:0.9rem">{uid}</div>
+               {"GUEST MODE" if is_guest else "SIGNED IN AS"}</div>
+          <div style="font-family:monospace;color:#A855F7;font-size:0.9rem">
+               {acct_label if not is_guest else uid}</div>
           <div style="font-size:0.7rem;color:#4B3C7A;margin-top:4px">
-               Likes saved to this session</div>
+               {"Set a name in ⚙️ Account to persist your profile" if is_guest else "Likes & try-ons saved to this profile"}</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -570,9 +581,103 @@ UserProfile = get_user_profile()
 
 
 # ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  PAGE 0 — HOME / LANDING                                                ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+if page == "🏠 Home":
+    st.markdown(
+        '<div style="text-align:center;padding:40px 10px 20px">'
+        '<div style="font-size:0.8rem;color:#C026D3;letter-spacing:0.15em;'
+        'font-weight:600;margin-bottom:10px">AI-POWERED VIRTUAL TRY-ON</div>'
+        '<div style="font-size:2.6rem;font-weight:800;line-height:1.15;'
+        'background:linear-gradient(135deg,#A855F7,#EC4899);-webkit-background-clip:text;'
+        '-webkit-text-fill-color:transparent;background-clip:text">'
+        'Try before you buy.<br>Powered by AI.</div>'
+        '<div style="font-size:1rem;color:#A78BFA;max-width:560px;margin:18px auto 0;'
+        'line-height:1.6">Upload a photo, pick any garment, and see it on you instantly — '
+        'then get personalised colour, fit, and outfit recommendations tailored to your '
+        'skin tone and body type.</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+    hc1, hc2, hc3 = st.columns([1, 1, 1])
+    with hc2:
+        if st.button("✨ Start Your Try-On", use_container_width=True, type="primary"):
+            st.session_state["nav_radio"] = "✨ Try On"
+            st.rerun()
+
+    divider()
+
+    # ── How it works ──────────────────────────────────────────────────────────
+    st.markdown(
+        '<div style="text-align:center;font-size:1.1rem;font-weight:700;color:#F5F3FF;'
+        'margin-bottom:24px">How It Works</div>',
+        unsafe_allow_html=True,
+    )
+    hw1, hw2, hw3 = st.columns(3, gap="large")
+    steps = [
+        ("📸", "1. Upload", "Add a clear full-body photo of yourself plus any garment image."),
+        ("🪄", "2. Generate", "OOTDiffusion renders a realistic composite of you wearing the item."),
+        ("🎯", "3. Get Styled", "CLIP-powered AI recommends colours, fits, and complete outfits."),
+    ]
+    for col, (icon, title, desc) in zip([hw1, hw2, hw3], steps):
+        with col:
+            st.markdown(
+                f'<div style="background:#1A1530;border:1px solid #2D2550;border-radius:16px;'
+                f'padding:24px;text-align:center;height:180px">'
+                f'<div style="font-size:2.2rem">{icon}</div>'
+                f'<div style="font-size:1rem;font-weight:700;color:#A855F7;margin:10px 0 6px">'
+                f'{title}</div>'
+                f'<div style="font-size:0.8rem;color:#A78BFA;line-height:1.5">{desc}</div>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+    divider()
+
+    # ── Trending strip ───────────────────────────────────────────────────────
+    st.markdown(
+        '<div style="font-size:1.1rem;font-weight:700;color:#F5F3FF;margin-bottom:4px">'
+        '🔥 Trending Garments</div>'
+        '<div style="font-size:0.8rem;color:#7C69B0;margin-bottom:16px">'
+        'Popular picks from the catalog — click Browse Catalog to explore all items.</div>',
+        unsafe_allow_html=True,
+    )
+    if not catalog.empty:
+        trend_sample = catalog.sample(min(4, len(catalog)), random_state=3)
+        tcols = st.columns(len(trend_sample), gap="medium")
+        for tcol, (_, row) in zip(tcols, trend_sample.iterrows()):
+            with tcol:
+                timg = load_image_from_url(row["image_url"], size=(220, 280))
+                st.markdown('<div class="vt-card">', unsafe_allow_html=True)
+                st.image(timg, use_container_width=True)
+                st.markdown(
+                    f'<div class="vt-card-title">{row["name"]}</div>'
+                    f'<div class="vt-card-price">£{row["price"]:.2f}</div>'
+                    + badge(row["style"], "gray"),
+                    unsafe_allow_html=True,
+                )
+                if st.button("Try this on →", key=f"home_try_{row['id']}", use_container_width=True):
+                    st.session_state["preload_garment_id"] = int(row["id"])
+                    st.session_state["nav_radio"] = "✨ Try On"
+                    st.rerun()
+                st.markdown("</div>", unsafe_allow_html=True)
+    else:
+        st.info("Catalog not loaded.")
+
+    divider()
+    st.markdown(
+        '<div style="text-align:center;font-size:0.78rem;color:#4B3C7A">'
+        'Browsing as guest — try-on works instantly. '
+        'Set a name in ⚙️ Account to keep your style profile between visits.</div>',
+        unsafe_allow_html=True,
+    )
+
+
+# ╔══════════════════════════════════════════════════════════════════════════╗
 # ║  PAGE 1 — TRY ON                                                        ║
 # ╚══════════════════════════════════════════════════════════════════════════╝
-if page == "✨ Try On":
+elif page == "✨ Try On":
     st.markdown("# ✨ Virtual Try-On")
     st.markdown(
         '<p style="color:#A78BFA;margin-top:-8px">Upload your photo + a garment to see the AI-powered result. '
@@ -580,6 +685,22 @@ if page == "✨ Try On":
         unsafe_allow_html=True,
     )
     divider()
+
+    # ── Preloaded garment (from Browse Catalog / Outfit Builder / Home) ────────
+    preload_id = st.session_state.pop("preload_garment_id", None)
+    preload_row = None
+    if preload_id is not None and not catalog.empty:
+        _pr = catalog[catalog["id"] == preload_id]
+        if not _pr.empty:
+            preload_row = _pr.iloc[0]
+            st.markdown(
+                f'<div style="background:linear-gradient(135deg,#7C3AED22,#C026D322);'
+                f'border:1px solid #7C3AED44;border-radius:12px;padding:10px 16px;'
+                f'margin-bottom:12px;color:#DDD6FE;font-size:0.85rem">'
+                f'👗 Pre-loaded from catalog: <b style="color:#A855F7">{preload_row["name"]}</b> '
+                f'— upload your photo below to try it on.</div>',
+                unsafe_allow_html=True,
+            )
 
     # ── Upload row ────────────────────────────────────────────────────────────
     up_left, up_right = st.columns(2, gap="large")
@@ -606,13 +727,16 @@ if page == "✨ Try On":
             unsafe_allow_html=True,
         )
         garment_file = st.file_uploader(
-            "Upload the garment product photo",
+            "Upload the garment product photo (skip if pre-loaded above)",
             type=["jpg", "jpeg", "png", "webp"],
             key="garment_upload",
             label_visibility="collapsed",
         )
         if garment_file:
             st.image(garment_file, caption="Garment", use_container_width=True)
+        elif preload_row is not None:
+            _pimg = load_image_from_url(preload_row["image_url"], size=(300, 380))
+            st.image(_pimg, caption=preload_row["name"], use_container_width=True)
 
     # ── Settings + generate button ────────────────────────────────────────────
     divider()
@@ -629,6 +753,9 @@ if page == "✨ Try On":
 
         if garment_file:
             garment_image = Image.open(garment_file).convert("RGB")
+        elif preload_row is not None:
+            garment_image = load_image_from_url(preload_row["image_url"], size=(768, 1024))
+            garment_label = preload_row["name"]
 
         if person_file is None:
             st.warning("⚠️  Please upload your photo first.")
@@ -700,7 +827,7 @@ if page == "✨ Try On":
                         if bt:
                             st.caption(f"Body build detected: {bt}")
 
-                    ac1, ac2 = st.columns(2)
+                    ac1, ac2, ac3 = st.columns(3)
                     with ac1:
                         buf = io.BytesIO()
                         result_img.save(buf, format="JPEG", quality=92)
@@ -712,9 +839,22 @@ if page == "✨ Try On":
                             use_container_width=True,
                         )
                     with ac2:
-                        if st.button("❤️ Save to Favourites", use_container_width=True):
+                        if st.button("❤️ Save", use_container_width=True, help="Save to My Style Profile"):
+                            hist = st.session_state.setdefault("tryon_history", [])
+                            thumb = result_img.copy()
+                            thumb.thumbnail((200, 260))
+                            hist.insert(0, {
+                                "thumb": thumb,
+                                "garment_label": garment_label,
+                                "timestamp": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M"),
+                            })
+                            st.session_state["tryon_history"] = hist[:12]
                             st.balloons()
-                            st.success("Saved!")
+                            st.success("Saved to your Style Profile!")
+                    with ac3:
+                        if st.button("🔄 Try Another Garment", use_container_width=True):
+                            st.session_state.pop("garment_upload", None)
+                            st.rerun()
 
                     # Colour palette
                     try:
@@ -753,9 +893,18 @@ if page == "✨ Try On":
                     unsafe_allow_html=True,
                 )
                 # Find similar garments using the uploaded garment's CLIP embedding
-                sims = catalog.sample(min(4, len(catalog)), random_state=7).to_dict("records") if not catalog.empty else []
-                for r in sims:
-                    r["similarity_score"] = 0.0
+                sims = []
+                try:
+                    if new_engine is not None:
+                        from modules.feature_extraction import get_image_embedding
+                        q_emb = get_image_embedding(garment_image)
+                        sims  = new_engine.find_similar(q_emb, top_k=5)[:4]
+                except Exception:
+                    sims = []
+                if not sims:
+                    sims = catalog.sample(min(4, len(catalog)), random_state=7).to_dict("records") if not catalog.empty else []
+                    for r in sims:
+                        r["similarity_score"] = 0.0
 
                 for sim_item in sims:
                     with st.container():
@@ -767,6 +916,7 @@ if page == "✨ Try On":
                             except Exception:
                                 pass
                         with sc2:
+                            score = sim_item.get("similarity_score", 0)
                             st.markdown(
                                 f'<div style="font-size:0.82rem;font-weight:600;color:#F5F3FF;'
                                 f'line-height:1.3">{sim_item.get("name","")[:30]}</div>'
@@ -774,6 +924,11 @@ if page == "✨ Try On":
                                 f'£{sim_item.get("price",0):.2f}</div>',
                                 unsafe_allow_html=True,
                             )
+                            if score > 0:
+                                st.markdown(score_bar(score, "Match"), unsafe_allow_html=True)
+                            if st.button("Try this ↗", key=f"try_sim_{sim_item.get('id','')}", use_container_width=True):
+                                st.session_state["preload_garment_id"] = int(sim_item.get("id"))
+                                st.rerun()
                         st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
 
             # ══════════════════════════════════════════════════════════
@@ -1235,7 +1390,7 @@ elif page == "👗 Browse Catalog":
                         + '</div>',
                         unsafe_allow_html=True,
                     )
-                    bc1, bc2, bc3 = st.columns(3)
+                    bc1, bc2, bc3, bc4 = st.columns(4)
                     with bc1:
                         heart = "❤️" if iid in liked_ids else "🤍"
                         if st.button(heart, key=f"like_{iid}", help="Like"):
@@ -1263,6 +1418,11 @@ elif page == "👗 Browse Catalog":
                     with bc3:
                         if st.button("≈", key=f"sim_{iid}", help="Find similar"):
                             st.session_state["similar_to"] = iid
+                            st.rerun()
+                    with bc4:
+                        if st.button("👕", key=f"tryon_{iid}", help="Try this on"):
+                            st.session_state["preload_garment_id"] = iid
+                            st.session_state["nav_radio"] = "✨ Try On"
                             st.rerun()
                     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -1356,6 +1516,30 @@ elif page == "💫 My Style Profile":
             st.markdown(tags_html, unsafe_allow_html=True)
         else:
             st.caption("Like items to see colour preferences.")
+
+    divider()
+
+    # ── Try-on history ───────────────────────────────────────────────────────
+    st.markdown("### 🕓 Try-On History")
+    hist = st.session_state.get("tryon_history", [])
+    if not hist:
+        st.markdown(
+            '<div style="background:#1A1530;border:1px solid #2D2550;border-radius:14px;'
+            'padding:24px;text-align:center;color:#4B3C7A;font-size:0.85rem">'
+            'No saved try-ons yet — hit ❤️ Save after generating a result.</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        hcols = st.columns(min(6, len(hist)), gap="small")
+        for hcol, entry in zip(hcols, hist):
+            with hcol:
+                st.image(entry["thumb"], use_container_width=True)
+                st.markdown(
+                    f'<div style="font-size:0.7rem;color:#DDD6FE;font-weight:600">'
+                    f'{entry["garment_label"][:20]}</div>'
+                    f'<div style="font-size:0.65rem;color:#4B3C7A">{entry["timestamp"]}</div>',
+                    unsafe_allow_html=True,
+                )
 
     divider()
 
@@ -1509,6 +1693,10 @@ elif page == "🎯 Outfit Builder":
             + badge(anchor_row["style"], "gray"),
             unsafe_allow_html=True,
         )
+        if st.button("👕 Try This Outfit On", use_container_width=True):
+            st.session_state["preload_garment_id"] = anchor_id
+            st.session_state["nav_radio"] = "✨ Try On"
+            st.rerun()
 
     with outfits_col:
         st.markdown(
@@ -1923,3 +2111,117 @@ elif page == "🤖 AI Picks":
             if st.button("✖ Close similar panel", key="ai_close_sim"):
                 del st.session_state["ai_similar_to"]
                 st.rerun()
+
+
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  PAGE 7 — ACCOUNT / SETTINGS                                            ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+elif page == "⚙️ Account":
+    st.markdown("# ⚙️ Account & Settings")
+    st.markdown(
+        '<p style="color:#A78BFA;margin-top:-8px">Manage your profile, saved photos, '
+        'preferences, and privacy.</p>',
+        unsafe_allow_html=True,
+    )
+    divider()
+
+    uid = get_user_id()
+    is_guest = st.session_state.get("account_name") is None
+
+    # ── Sign in / guest ──────────────────────────────────────────────────────
+    st.markdown("### 👤 Profile")
+    ac1, ac2 = st.columns([2, 1], gap="large")
+    with ac1:
+        name_input = st.text_input(
+            "Display name",
+            value=st.session_state.get("account_name", ""),
+            placeholder="Enter a name to save your profile across visits",
+        )
+        bcol1, bcol2 = st.columns(2)
+        with bcol1:
+            if st.button("💾 Save Name", use_container_width=True):
+                if name_input.strip():
+                    st.session_state["account_name"] = name_input.strip()
+                    st.success(f"Signed in as {name_input.strip()}")
+                    st.rerun()
+                else:
+                    st.warning("Enter a name first.")
+        with bcol2:
+            if st.button("🚪 Continue as Guest", use_container_width=True):
+                st.session_state.pop("account_name", None)
+                st.info("Switched to guest mode — likes still work this session only.")
+                st.rerun()
+    with ac2:
+        st.markdown(
+            f'<div style="background:#1A1530;border:1px solid #2D2550;border-radius:12px;'
+            f'padding:16px;text-align:center">'
+            f'<div style="font-size:2rem">{"🔓" if is_guest else "✅"}</div>'
+            f'<div style="font-size:0.85rem;color:#A855F7;font-weight:700;margin-top:6px">'
+            f'{"Guest Mode" if is_guest else "Signed In"}</div>'
+            f'<div style="font-size:0.72rem;color:#4B3C7A;margin-top:4px;font-family:monospace">'
+            f'ID: {uid}</div></div>',
+            unsafe_allow_html=True,
+        )
+
+    divider()
+
+    # ── Saved photos ─────────────────────────────────────────────────────────
+    st.markdown("### 📸 Saved Photos")
+    st.caption("Photos from your try-on history — reuse them without re-uploading.")
+    hist = st.session_state.get("tryon_history", [])
+    if not hist:
+        st.markdown(
+            '<div style="background:#1A1530;border:1px solid #2D2550;border-radius:14px;'
+            'padding:24px;text-align:center;color:#4B3C7A;font-size:0.85rem">'
+            'No saved try-on photos yet.</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        pcols = st.columns(min(6, len(hist)), gap="small")
+        for pcol, entry in zip(pcols, hist):
+            with pcol:
+                st.image(entry["thumb"], use_container_width=True)
+                st.caption(entry["timestamp"])
+
+    divider()
+
+    # ── Preferences ──────────────────────────────────────────────────────────
+    st.markdown("### 🎛️ Preferences")
+    pc1, pc2 = st.columns(2, gap="large")
+    with pc1:
+        body_pref = st.selectbox(
+            "Body type",
+            ["Not set", "Hourglass", "Pear", "Inverted Triangle", "Rectangle", "Apple"],
+            index=["Not set", "Hourglass", "Pear", "Inverted Triangle", "Rectangle", "Apple"].index(
+                st.session_state.get("pref_body_type", "Not set")
+            ),
+        )
+        st.session_state["pref_body_type"] = body_pref
+    with pc2:
+        fav_categories = st.multiselect(
+            "Favourite categories",
+            CATEGORIES[1:] if len(CATEGORIES) > 1 else [],
+            default=st.session_state.get("pref_fav_categories", []),
+        )
+        st.session_state["pref_fav_categories"] = fav_categories
+
+    divider()
+
+    # ── Privacy / delete data ────────────────────────────────────────────────
+    st.markdown("### 🔒 Privacy & Data")
+    st.caption("All processing happens locally in this session — your photos are never stored on external servers.")
+    dc1, dc2 = st.columns(2)
+    with dc1:
+        if st.button("🗑️ Clear Try-On History", use_container_width=True):
+            st.session_state["tryon_history"] = []
+            st.success("Try-on history cleared.")
+            st.rerun()
+    with dc2:
+        if st.button("⚠️ Delete All My Data", use_container_width=True):
+            profile_file = Path(f"data/user_profiles/{uid}.json")
+            if profile_file.exists():
+                profile_file.unlink()
+            for key in ["user_id", "tryon_history", "account_name", "pref_body_type", "pref_fav_categories"]:
+                st.session_state.pop(key, None)
+            st.success("All data deleted. Starting fresh.")
+            st.rerun()

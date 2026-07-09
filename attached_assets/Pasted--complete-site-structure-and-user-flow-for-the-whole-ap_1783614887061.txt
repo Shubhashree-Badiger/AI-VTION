@@ -1,0 +1,78 @@
+ complete site structure and user flow for the whole app.
+Site Map — All Sections
+AI Virtual Try-On App
+│
+├── 1. Landing / Home
+│   ├── Hero: "Try before you buy" + CTA
+│   ├── How it works (3-step visual)
+│   └── Featured/trending garments strip
+│
+├── 2. Auth
+│   ├── Sign up / Login
+│   └── Guest mode (try-on works, personalization doesn't persist)
+│
+├── 3. Try On (core feature)
+│   ├── Upload person photo
+│   ├── Select garment (upload OR pick from catalog)
+│   ├── Pose validation feedback (from your MediaPipe layer)
+│   ├── Generate button + loading state
+│   ├── Result display
+│   └── Post-result actions: Save, Try another garment, Find similar
+│
+├── 4. Browse Catalog
+│   ├── Filter sidebar (category, color, style, occasion, price)
+│   ├── Grid of garment cards
+│   ├── Quick-view on hover
+│   └── Click item → opens pre-loaded in Try On
+│
+├── 5. Recommendations (surfaces throughout, not just one page)
+│   ├── "Similar to this" row — under every try-on result
+│   ├── "Complete the outfit" row — under every try-on result
+│   ├── "Recommended for you" section — on Home, personalized
+│   └── "Trending in your style" — cold-start / discovery
+│
+├── 6. My Style Profile
+│   ├── Liked items grid
+│   ├── Style distribution chart (casual/formal/sporty/etc.)
+│   ├── Try-on history
+│   └── Reset profile option
+│
+├── 7. Outfit Builder
+│   ├── Pick a seed item
+│   ├── Generated outfit board (top+bottom+outerwear)
+│   ├── Coherence score
+│   └── "Try this outfit on" → sends all pieces to Try On
+│
+└── 8. Account / Settings
+    ├── Saved photos (for repeat try-ons without re-uploading)
+    ├── Preferences (body type, favorite categories)
+    └── Privacy / delete data
+User Flow — How It Actually Connects
+Landing Page
+     │
+     ▼
+Sign up / Login (or continue as guest)
+     │
+     ▼
+Try On Page ◄─────────────────────────────┐
+     │                                     │
+     ├── Upload photo + garment            │
+     ├── Pose validated (or warned)        │
+     ├── Generate try-on                   │
+     │                                     │
+     ▼                                     │
+Try-On Result                              │
+     │                                     │
+     ├──► "Similar items" row ──► click ───┤ (loads new garment,
+     │                                     │  re-runs try-on)
+     ├──► "Complete outfit" ──► Outfit     │
+     │         Builder                     │
+     │                                     │
+     ├──► Like/Dislike feedback ──► updates│
+     │         Style Profile               │
+     │                                     │
+     └──► Save result ──► My Style Profile │
+                                            │
+Browse Catalog ──► click item ─────────────┘
+     │
+     └──► Filters narrow results ──► personalized ranking applied
