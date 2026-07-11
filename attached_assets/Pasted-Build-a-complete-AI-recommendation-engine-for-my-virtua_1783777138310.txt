@@ -1,0 +1,112 @@
+Build a complete AI recommendation engine for my virtual try-on project,
+replacing the basic similarity-only version currently in
+backend/app/services/similarity.py. Keep that file's existing
+SimilarityEngine class as the visual-similarity building block, but add
+everything below as new modules inside backend/app/services/recommendation/.
+
+TOOLS TO USE: CLIP embeddings (already extracted via feature_extractor.py),
+NumPy for vectorized math, scikit-learn's NearestNeighbors or cosine
+similarity, pandas for catalog metadata, no new external services —
+everything must run in-process against the existing embeddings.npy and
+catalog_enriched.csv from Phase 3.
+
+Create these files:
+
+1. backend/app/services/recommendation/candidate_generation.py
+   Class CandidateGenerator with methods:
+   - visual_candidates(item_id, top_k=50): wraps existing SimilarityEngine
+   - attribute_candidates(item_id, top_k=50): filters catalog by matching
+     category + overlapping style/season/occasion tags, independent of
+     embeddings
+   - complementary_candidates(item_id, top_k=30): given a "top" category
+     item, returns "bottom"/"outerwear" category items and vice versa,
+     using a CATEGORY_PAIRS compatibility dict
+   - trending_candidates(top_k=20): returns most-liked items across all
+     users in the last N interactions (cold-start fallback)
+   - generate_all(item_id, user_id=None): merges all of the above into
+     one deduplicated candidate pool with a source tag on each item
+     ("visual", "attribute", "complementary", "trending")
+
+2. backend/app/services/recommendation/diversity_filter.py
+   Class DiversityFilter with methods:
+   - deduplicate(candidates, embedding_threshold=0.97): removes items
+     whose embeddings are near-identical to an already-kept item
+   - enforce_category_spread(candidates, max_per_category=3): caps how
+     many items from the same sub_category appear in results
+   - apply_negative_filter(candidates, disliked_item_ids): removes items
+     whose embedding similarity to any disliked item exceeds 0.85
+   - filter_all(candidates, disliked_item_ids=None): runs all three in
+     sequence and returns the cleaned list
+
+3. backend/app/services/recommendation/personalization.py
+   Class UserPreferenceModel (in-memory dict keyed by user_id for now,
+   structured with clear get/set methods so it can be swapped for a real
+   DB later):
+   - record_interaction(user_id, item_id, action, timestamp=None) where
+     action is one of "like", "dislike", "view", "tryon"
+   - get_preference_vector(user_id): weighted average of liked item
+     embeddings, with exponential recency decay (more recent likes
+     weighted higher using a half-life of 30 interactions)
+   - get_style_distribution(user_id): returns a dict of style label ->
+     percentage based on interaction history (for the style profile
+     radar chart on the frontend)
+   - get_disliked_ids(user_id): returns list of item_ids user disliked
+
+4. backend/app/services/recommendation/ranking.py
+   Class RecommendationRanker with method:
+   - rank(candidates, user_id=None, preference_model=None,
+     exploration_rate=0.15):
+     Computes final_score for each candidate as a weighted blend:
+       final_score = (0.5 * visual_similarity)
+                    + (0.3 * personalization_score, using cosine
+                       similarity to the user's preference vector, 0 if
+                       no user history exists)
+                    + (0.2 * source_bonus, where complementary=1.0,
+                       visual=0.8, attribute=0.6, trending=0.4)
+     Then, with probability = exploration_rate, randomly swaps one
+     mid-ranked item for a lower-ranked but different-style item, so
+     recommendations don't stay stuck in a filter bubble over time.
+     Sort descending and return top_k.
+
+5. backend/app/services/recommendation/explainer.py
+   Class RecommendationExplainer with method:
+   - explain(candidate, user_id=None) -> str
+     Generates a short human-readable reason based on the candidate's
+     source tag and score, e.g.:
+       "Similar to items you liked" (visual, has user history)
+       "Completes this outfit" (complementary)
+       "Matches your casual style" (personalization score high +
+          style label available)
+       "Trending in your style" (trending + style matches user history)
+       "Similar style and color" (visual, no user history / cold start)
+
+6. backend/app/services/recommendation/engine.py
+   Class RecommendationEngine that ties everything together as the single
+   entry point the API routes should use:
+   - __init__(self, embeddings_path, metadata_path)
+   - recommend(self, item_id, user_id=None, top_k=10) -> list of dicts,
+     each with: item_id, image_path, category, style, final_score,
+     explanation
+   - record_feedback(self, user_id, item_id, action)
+   Internally: generate_all -> filter_all (using user's disliked ids if
+   user_id given) -> rank -> explain each -> return top_k
+
+7. Update backend/app/routes/recommend.py to use RecommendationEngine
+   instead of the raw SimilarityEngine directly. Keep the existing
+   /recommend/similar, /recommend/personalized, /recommend/feedback
+   endpoints but have them delegate to RecommendationEngine methods.
+   Add a new endpoint POST /recommend/full that returns the complete
+   ranked + explained list from RecommendationEngine.recommend().
+
+8. Write backend/tests/test_recommendation_engine.py with at least 10
+   pytest tests covering: diversity filter actually removes near-dupes,
+   negative filter excludes disliked-similar items, personalization
+   shifts ranking after simulated likes, exploration occasionally
+   introduces a different item, explainer produces a non-empty string
+   for every candidate type, and the full engine.recommend() pipeline
+   runs end-to-end without errors on the existing catalog_enriched.csv
+   and embeddings.npy test fixtures.
+
+Include docstrings and type hints throughout. Do not break the existing
+SimilarityEngine class or its existing tests — only extend behavior via
+the new recommendation/ package.
